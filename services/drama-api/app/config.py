@@ -1,0 +1,47 @@
+"""Environment configuration; errors never include credential values."""
+
+from decimal import Decimal
+
+from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigurationError(RuntimeError):
+    pass
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", env_ignore_empty=True, case_sensitive=False
+    )
+
+    db_host: str = Field(min_length=1)
+    db_port: int = Field(default=5432, ge=1, le=65535)
+    postgres_db: str = Field(min_length=1)
+    postgres_user: str = Field(min_length=1)
+    postgres_password: SecretStr
+    minio_endpoint: str = Field(min_length=1)
+    minio_root_user: str = Field(min_length=3)
+    minio_root_password: SecretStr
+    minio_bucket: str = Field(min_length=3)
+    deepseek_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+    budget_limit_usd: Decimal = Field(default=Decimal("10.00"), ge=0, allow_inf_nan=False)
+
+    @field_validator("postgres_password", "minio_root_password")
+    @classmethod
+    def nonempty_secret(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("must not be blank")
+        return value
+
+
+def load_settings() -> Settings:
+    try:
+        return Settings()
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(str(part).upper() for part in error['loc'])}: {error['type']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        raise ConfigurationError(f"Invalid environment configuration: {details}") from None

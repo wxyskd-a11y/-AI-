@@ -1,0 +1,43 @@
+name: M0 infrastructure
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare local-only placeholder configuration
+        run: cp .env.example .env
+      - name: Validate Compose
+        run: docker compose config --quiet
+      - name: Lint
+        run: make lint
+      - name: Unit tests
+        run: make test
+      - name: Start all four services
+        run: make up
+      - name: Check services and database schema
+        run: |
+          curl --fail http://localhost:8000/health
+          curl --fail http://localhost:9000/minio/health/live
+          curl --fail http://localhost:5678/healthz/readiness
+          docker compose exec -T drama-api python -m pytest tests/integration_schema.py
+      - name: Restart API and verify repeatable bootstrap
+        run: |
+          docker compose restart drama-api
+          docker compose up --detach --wait --wait-timeout 120
+          curl --fail http://localhost:8000/health
+      - name: Failure diagnostics
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Cleanup
+        if: always()
+        run: make down
