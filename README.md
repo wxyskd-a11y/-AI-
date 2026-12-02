@@ -104,6 +104,11 @@ docker compose exec -T drama-api python -m pytest tests/integration_schema.py
 GitHub CI 额外连接真实 PostgreSQL 检查建表、重复初始化、外键、唯一约束、枚举和更新时间触发器。
 `make lint` 执行 Ruff 规则与格式检查。测试工具包含在 M0 镜像中。
 
+2026-12-03 验收记录：代码提交 `a846a74` 的
+[GitHub Actions 验收](https://github.com/wxyskd-a11y/-AI-/actions/runs/46997559355)
+已通过，包括 Compose 校验、`make lint`、26 项单元测试、四服务健康启动、
+真实数据库集成测试，以及 API 重启后的健康检查和重复初始化。本记录之后仅修改文档。
+
 没有 Docker 时，可安装 Python 3.11 和 uv，在 `services/drama-api` 目录执行：
 
 ```sh
