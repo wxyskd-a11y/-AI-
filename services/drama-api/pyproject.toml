@@ -2,12 +2,13 @@
 name = "drama-api"
 version = "0.1.0"
 description = "M0 infrastructure only"
-requires-python = ">=3.12"
+requires-python = ">=3.11,<3.12"
 dependencies = [
   "fastapi==0.165.0",
   "uvicorn==0.55.0",
   "psycopg[binary]==3.3.9",
   "pydantic-settings==2.16.3",
+  "sqlalchemy>=2,<3",
 ]
 
 [project.optional-dependencies]
@@ -18,7 +19,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]

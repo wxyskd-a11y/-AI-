@@ -104,7 +104,7 @@ docker compose exec -T drama-api python -m pytest tests/integration_schema.py
 GitHub CI 额外连接真实 PostgreSQL 检查建表、重复初始化、外键、唯一约束、枚举和更新时间触发器。
 `make lint` 执行 Ruff 规则与格式检查。测试工具包含在 M0 镜像中。
 
-没有 Docker 时，可安装 Python 3.12+ 和 uv，在 `services/drama-api` 目录执行：
+没有 Docker 时，可安装 Python 3.11 和 uv，在 `services/drama-api` 目录执行：
 
 ```sh
 uv sync --frozen --extra dev
@@ -121,6 +121,8 @@ Python 依赖由 `uv.lock` 锁定；镜像使用从锁文件导出的 `requireme
 ```text
 .github/workflows/ci.yml       GitHub 自动验收
 .env.example                  带说明的配置模板
+AGENTS.md                     项目约定和工作方式
+docs/spec.md                  M0 范围、接口、数据约束和验收说明
 docker-compose.yml            四个服务、网络、持久化及健康检查
 db/schema.sql                 M0 表、索引、约束、更新时间触发器
 services/drama-api/
@@ -130,7 +132,7 @@ services/drama-api/
   app/
     main.py                   启动生命周期和错误处理
     config.py                 统一环境配置
-    database.py               数据库连接和初始化命令
+    database.py               SQLAlchemy 2.x / psycopg 连接和初始化命令
     routers/health.py         健康检查
     providers/                预留，只有 .gitkeep
     prompts/                  预留，只有 .gitkeep

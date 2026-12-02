@@ -57,6 +57,8 @@ python-dotenv==1.2.4
     # via pydantic-settings
 ruff==0.9.1
     # via drama-api
+sqlalchemy==2.1.9
+    # via drama-api
 starlette==1.10.0
     # via fastapi
 typing-extensions==4.16.0
@@ -68,6 +70,7 @@ typing-extensions==4.16.0
     #   pydantic
     #   pydantic-core
     #   pydantic-settings
+    #   sqlalchemy
     #   starlette
     #   typing-inspection
 typing-inspection==0.4.5

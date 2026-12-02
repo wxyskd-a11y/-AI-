@@ -8,11 +8,13 @@ from starlette.exceptions import HTTPException
 
 from app.config import load_settings
 from app.database import initialize_database
+from app.models.http import ErrorDetail, ErrorResponse
 from app.routers.health import router
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+    body = ErrorResponse(error=ErrorDetail(code=code, message=message))
+    return JSONResponse(status_code=status, content=body.model_dump())
 
 
 def create_app() -> FastAPI:

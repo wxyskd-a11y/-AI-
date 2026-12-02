@@ -47,3 +47,29 @@ def test_method_not_allowed_has_unified_error(client):
     response = client.post("/health")
     assert response.status_code == 405
     assert response.json()["error"]["code"] == "HTTP_405"
+
+
+def test_request_validation_uses_unified_error(client):
+    @client.app.get("/_test/validation")
+    def validation_route(value: int):
+        return {"value": value}
+
+    response = client.get("/_test/validation", params={"value": "private-value"})
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "VALIDATION_ERROR", "message": "Request validation failed."}
+    }
+    assert "private-value" not in response.text
+
+
+def test_unexpected_errors_are_sanitized(client):
+    @client.app.get("/_test/error")
+    def error_route():
+        raise RuntimeError("private-password")
+
+    response = client.get("/_test/error")
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "INTERNAL_ERROR", "message": "Internal server error."}
+    }
+    assert "private-password" not in response.text
