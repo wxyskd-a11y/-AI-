@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, case, delete, update
+from sqlalchemy import Engine, case, delete, func, update
 
 from app.models.tables import assets, characters, shots, utcnow
 from app.models.voice import ShotAudio, VoiceAssignment
@@ -230,7 +230,6 @@ def synthesize_episode(
                     .values(
                         audio_url=None,
                         duration_sec=SILENT_SHOT_SEC,
-                        cost=0,
                         status=finished_status,
                         updated_at=stamp,
                     )
@@ -315,7 +314,7 @@ def synthesize_episode(
                 .values(
                     audio_url=stored_url,
                     duration_sec=duration,
-                    cost=cost,
+                    cost=func.coalesce(shots.c.cost, 0) + cost,
                     status=finished_status,
                     updated_at=stamp,
                 )

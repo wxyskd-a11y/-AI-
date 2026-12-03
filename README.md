@@ -1,4 +1,4 @@
-# AI 短剧 · M1 剧本与分镜 · M2 配音
+# AI 短剧 · M1 剧本与分镜 · M2 配音 · M3 角色定妆与分镜生图
 
 M1 在 M0 的基础设施之上接入 DeepSeek，把「一句设定」变成可直接渲染的分镜表：
 剧名与分集大纲、单集剧本（场景 + 对白 + 动作）、镜头表（景别、运镜、画面提示词、对白、重要性）。
@@ -142,6 +142,47 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 验证 HTTP 异步流程、数据库写入及从 MinIO 实际读回 WAV。该命令使用离线文本和 mock 配音，
 会在本地数据库及 MinIO 保留本次验收产物。
 
+## M3：角色参考图与分镜生图（支持二创画风与角色一致性）
+
+M3 在 M1/M2 之上接入角色定妆参考图与分镜静图生成，产物上传 MinIO，数据库只存 `s3://` URL。
+**不含 FFmpeg 运镜合成、字幕烧录与 AI 视频生成（留待 M4）。**
+默认使用离线 `mock` 生图器（标准库生成确定性 PNG，画幅严格匹配 `16:9`/`9:16`，不联网、零费用）；
+设置 `IMAGE_PROVIDER=gemini` 与 `GEMINI_API_KEY` 后可切换至 Gemini 原生生图接口（支持多参考图输入）。
+
+面向二创动态漫工作流（如明日方舟二创，`content_mode="fan"` + `16:9`），M3 支持「手动上传已有立绘参考图」与「AI 自动补全缺失角色定妆图」双轨流程：
+
+```bash
+# 1. 可选：为已有立绘的干员/角色手动上传参考图（Base64 PNG/JPEG/WEBP）
+curl -X PUT http://localhost:8000/characters/<CHARACTER_ID>/ref-image \
+  -H 'content-type: application/json' \
+  -d '{"image_base64":"<BASE64_IMAGE>","content_type":"image/png"}'
+
+# 2. 异步为尚未有参考图的角色批量生成定妆图（默认 overwrite=false，不覆盖已上传立绘）
+curl -X POST http://localhost:8000/image/character-refs \
+  -H 'content-type: application/json' \
+  -d '{"project_id":"<PROJECT_ID>","overwrite":false}'
+
+# 3. 异步为整集（或指定 shot_nos）生成分镜静图，返回 HTTP 202 和 task_id
+curl -X POST http://localhost:8000/image/generate \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 4. 查询生图任务状态与结果
+curl http://localhost:8000/image/tasks/<TASK_ID>
+
+# 核对角色参考图与镜头 image_url / audio_url / duration_sec
+curl http://localhost:8000/projects/<PROJECT_ID>
+curl http://localhost:8000/episodes/<EPISODE_ID>/shots
+```
+
+规则：
+
+- 生图提示词组装器自动识别本镜出场角色（匹配 `visual_prompt` 与 `dialogue_json[].speaker`），注入 `appearance_prompt`、项目 `aspect_ratio` 构图与 15% 运镜安全边距、`style_notes`，并从 MinIO 读取最多 4 名角色的 `ref_image_url` 作为多图参考传给生图适配器。
+- 当项目 `content_mode="fan"` 时自动附加二创角色特征强一致性约束（发色/瞳色/耳角尾等种族特征与服装配件严格对齐参考图），并始终强制无文字、无水印、无对话气泡。
+- 对象键：`projects/<项目>/characters/<角色>/ref.<ext>` 与 `projects/<项目>/episodes/<集号>/images/shot_<镜号>.png`；资产记录写入 `assets`（`character_ref` / `shot_image`），调用与费用估算写入 `llm_calls`。
+- 异步任务由独立 `image_tasks` 表（迁移 `0005_image_tasks.sql`）与独立 Postgres advisory lock worker 驱动，可与 M2 配音任务并行执行；`shots.status` 推进到 `image_done`（不回退 `rendered`），且保留 M2 写入的 `audio_url`、`duration_sec` 与 `cost`。
+- 启动 Compose 后可运行 `make smoke-m3` 离线验收全流程并从 MinIO 读回校验 PNG 宽高比。
+
 ## 在 GitHub 上使用
 
 GitHub 仓库存储代码，Actions 运行临时验收环境；它们不提供常驻 Docker 服务托管。
@@ -265,6 +306,8 @@ docker-compose.yml            四个服务、网络、持久化及健康检查
 db/schema.sql                 M0 表、索引、约束、更新时间触发器
 db/migrations/                版本化迁移，启动时按文件名顺序执行
 scripts/smoke_m1.py           M1 端到端 smoke（默认离线回放）
+scripts/smoke_m2.py           M2 端到端 smoke（Postgres + MinIO + mock 配音）
+scripts/smoke_m3.py           M3 端到端 smoke（二创模式 + 立绘上传 + MinIO PNG 校验）
 services/drama-api/
   Dockerfile                  API 镜像
   pyproject.toml / uv.lock     项目配置与依赖锁
@@ -276,15 +319,18 @@ services/drama-api/
     rules.py                  镜头数、high 占比、降级、长度等硬规则
     models/tables.py          SQLAlchemy Core 表定义
     models/script.py          pydantic 请求/响应契约
+    models/voice.py           M2 配音请求/响应契约
+    models/image.py           M3 生图与参考图请求/响应契约
     providers/llm/            LLMProvider 接口、DeepSeek 适配器、回放适配器、价格表
     providers/tts/            TTSProvider 接口、mock 适配器、WAV 拼接（M2）
-    providers/storage/        ObjectStorage 接口、MinIO(S3) 适配器、SigV4 签名（M2）
+    providers/storage/        ObjectStorage 接口（put/read）、MinIO(S3) 适配器、SigV4 签名（M2/M3）
+    providers/image/          ImageProvider 接口、mock PNG、Gemini 生图适配器（M3）
     prompts/                  大纲/剧本/分镜提示词模板
-    services/                 提示词渲染、schema 提示、剧本与分镜服务
-    routers/                  health / script / storyboard / voice
+    services/                 提示词渲染、剧本/分镜、配音队列、生图组装与异步队列
+    routers/                  health / script / storyboard / voice / image
   tests/                      单元测试、DeepSeek 录制的响应和真实数据库验收
 services/minio/Dockerfile     从固定版本官方源码构建 MinIO
-Makefile                      up / down / test / lint / fixtures / smoke
+Makefile                      up / down / test / lint / fixtures / smoke / smoke-m2 / smoke-m3
 ```
 
 编排启动顺序依据 [Docker Compose 健康依赖机制](https://docs.docker.com/compose/how-tos/startup-order/)，

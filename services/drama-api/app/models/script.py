@@ -414,6 +414,7 @@ class StoryboardResponse(BaseModel):
 
 
 class ShotRead(Shot):
+    image_url: str | None = None
     audio_url: str | None = None
     duration_sec: float | None = None
     status: str

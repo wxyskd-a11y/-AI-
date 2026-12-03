@@ -347,3 +347,66 @@ M2 为 M1 已生成的分镜配音，上传私有 MinIO，并回写镜头时长�
 - `make smoke-m2` 需要运行中的 Compose，使用离线剧本数据与 mock 配音，实测 Postgres 排队、
   HTTP 查询、计费记录、MinIO 上传和 WAV 读回。GitHub Actions 会运行此检查。
 - 没有新增第三方依赖。画幅、每集目标时长的含义沿用 M1，配音时长由实际音频和留白规则计算。
+
+---
+
+# M3：角色参考图与分镜生图
+
+M3 为项目角色提供「参考图上传 + AI 定妆图生成」双轨能力，并为 M1 分镜异步生成静态画面上传至 MinIO，回写 `characters.ref_image_url`、`shots.image_url`、`shots.status`、`assets` 与 `llm_calls`。
+本阶段支持二创动态漫工作流（如明日方舟二创，通过 `content_mode="fan"`、立绘上传、多图参考与 `style_notes` 通用机制承载，不在代码内硬编码特定版权 IP）。
+FFmpeg 运镜、字幕烧录、单集成片导出、AI 视频生成与预算硬拦截不在本阶段。
+
+## Gemini 生图接入确认（2026-12-03 核对官方文档）
+
+写 `app/providers/image/gemini.py` 前核对 `ai.google.dev` Gemini API 文档与定价页：
+
+| 项 | 确认结果 |
+| --- | --- |
+| REST 端点 | `POST {GEMINI_BASE_URL}/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent`（默认 `https://generativelanguage.googleapis.com`） |
+| 鉴权头 | `x-goog-api-key: <GEMINI_API_KEY>` |
+| 默认模型 | `gemini-2.5-flash-image`（可通过环境变量 `GEMINI_IMAGE_MODEL` 切换至更新版本） |
+| 多图参考输入 | `contents[0].parts[]` 交替传入文本说明与 `{"inlineData": {"mimeType": "...", "data": "<base64>"}}` |
+| 输出与画幅配置 | `generationConfig: {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "16:9" 或 "9:16"}}` |
+| 响应解析 | 从 `candidates[0].content.parts[]` 提取 `inlineData`（兼容 `inline_data`）base64 字节流并校验真实文件头与宽高 |
+| 费用估算 | `gemini-2.5-flash-image` 付费档约输入 $0.30 / 1M token、图像输出 $30.00 / 1M token（1K 图约 1,290 output token ≈ $0.039/张）；响应缺少 `usageMetadata` 时按单张回退价记账 |
+
+## HTTP 契约
+
+| 接口 | 入参 | 成功结果 |
+| --- | --- | --- |
+| `PUT /characters/{character_id}/ref-image` | `image_base64`（支持 `data:` 前缀）、可选 `content_type` | 200，校验 PNG/JPEG/WEBP 魔数与 ≤10MB，上传 MinIO 并写 `characters.ref_image_url` |
+| `POST /image/character-refs` | `project_id`、可选 `character_ids`、可选 `overwrite`（默认 `false`） | 202，返回 `task_id` 与 `Location: /image/tasks/{task_id}`；默认保留已上传/已生成参考图 |
+| `POST /image/generate` | `episode_id`、可选 `shot_nos`、可选 `overwrite`（默认 `true`） | 202，返回 `task_id` 与 `Location: /image/tasks/{task_id}` |
+| `GET /image/tasks/{task_id}` | UUID | 200，返回任务类型、状态、结果、错误码和时间戳 |
+| `GET /projects/{project_id}` | UUID | 200，角色列表新增回显 `ref_image_url` 与 `voice_id` |
+| `GET /episodes/{episode_id}/shots` | UUID | 200，镜头列表新增回显 `image_url` |
+
+错误沿用统一 `ErrorResponse`：不存在返回 404 `NOT_FOUND`；参数/图片格式非法返回 400 `INVALID_REQUEST`；对象存储不可达返回 502 `STORAGE_ERROR`；模型校验失败返回 422 `VALIDATION_ERROR`。
+
+## 提示词组装与二创一致性规则
+
+- **出场角色识别**：从 `shots.visual_prompt` 按角色名长度降序扫描并掩码已匹配片段，避免短名误匹配，再补充 `dialogue_json[].speaker`；稳定顺序最多取前 4 名带参考图角色传给 `ImageProvider`（超出写 `warnings`）。
+- **参考图降级容错**：若某角色 `ref_image_url` 对应的 MinIO 对象读取失败，记录 `warning` 并退回纯文本 `appearance_prompt`，不中断整集任务。
+- **二创模式（`content_mode="fan"`）**：自动追加强一致性约束（严格保持参考图角色的发色、瞳色、耳/角/尾等种族特征与服装配件）；配合项目 `style_notes`、画幅构图与 15% 边缘安全区（为 M4 FFmpeg `motion_preset` 预留裁切空间）以及禁止画面文字/字幕/气泡/水印硬约束。
+
+## 任务、存储与 M2 协同
+
+- `0005_image_tasks.sql` 新增 `image_tasks` 表（`task_type IN ('character_refs', 'episode_shots')`），对同项目的活跃 `character_refs` 任务与同集的活跃 `episode_shots` 任务分别建唯一部分索引去重。
+- 独立 `ImageWorker` 使用 Postgres advisory lock（`730003`）与 `VoiceWorker`（`730002`）并行运行，互不阻塞；异常退出恢复时将遗留 `running` 任务标记 `IMAGE_TASK_INTERRUPTED`。
+- 单张生图最多尝试 3 次（指数退避）；429/5xx/网络异常可重试，400/401/403/安全拦截不重试。部分镜头失败时任务为 `partial_failed`，全部失败为 `failed`（`IMAGE_GENERATION_FAILED`）。
+- 对象键：`projects/{project_id}/characters/{character_id}/ref.{ext}` 与 `projects/{project_id}/episodes/{episode_no:03d}/images/shot_{shot_no:03d}.{ext}`；`ObjectStorage` 协议新增 `read(key)`。
+- **M2/M3 并发安全**：生图成功将 `shots.status` 从 `pending`/`failed`/`audio_done` 推进至 `image_done`（不回退 `rendered`）；M2 与 M3 对 `shots.cost` 均采用 `COALESCE(cost, 0) + delta` 累加，不互相覆盖清零，明细账单统一留存于 `llm_calls`（`purpose` 为 `character_ref` / `shot_image` / `tts`）。
+
+## n8n 自动工作流编排顺序（M1 → M2 ∥ M3）
+
+1. `POST /script/outline`（`aspect_ratio="16:9"`, `content_mode="fan"`, 填二创 `style_notes`）→ `POST /script/episode` → `POST /storyboard/split`
+2. 角色初始化：`POST /voice/assign`；如有现成角色立绘则循环调用 `PUT /characters/{id}/ref-image`；调用 `POST /image/character-refs`（`overwrite=false`）并轮询 `GET /image/tasks/{id}` 补齐其余角色定妆照
+3. 并行媒体生产：分支 A `POST /voice/synthesize` + 轮询 `/voice/tasks/{id}`；分支 B `POST /image/generate` + 轮询 `/image/tasks/{id}`
+4. 汇聚核对：`GET /episodes/{episode_id}/shots` 获取完整 `image_url`、`audio_url`、`duration_sec`、`motion_preset`、`render_mode`，交由下一阶段 M4 渲染合成
+
+## 验收与假设
+
+- 零新增第三方依赖（纯标准库实现确定性 PNG 编码与 PNG/JPEG/WEBP 头部解析，`uv.lock` 保持不变）。
+- `make test` 覆盖图片编解码、`MockImageProvider`、`GeminiImageProvider`（`httpx.MockTransport`）、Prompt 组装器、立绘上传与覆盖清理、异步队列与崩溃恢复、M2+M3 互操作性及完整 HTTP 路由。
+- `make smoke-m3`（及 CI）在真实 Postgres + MinIO 上使用 `content_mode="fan"` 与 `16:9` 跑通立绘上传、缺失角色定妆生成、整集分镜生图及 MinIO PNG 读回校验。
+- 假设与限制：默认 `IMAGE_PROVIDER=mock` 不联网也不产生真实费用；真实 Gemini 出图质量与账单需在具备 `GEMINI_API_KEY` 环境下设 `IMAGE_PROVIDER=gemini` 另行实测。
