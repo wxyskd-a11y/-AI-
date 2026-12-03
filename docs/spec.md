@@ -272,3 +272,9 @@ high 为 3/15；费用显示来自 fixture，不是真实账单。
 `test_smoke.py` 在同一数据库保留数据并连续运行两次，确认每轮验收只统计新项目及新增调用记录；
 CI 同样在真实 PostgreSQL 上连续运行两次 smoke，保留已有产物。
 
+完整容器验收：代码提交 `26218e9` 的
+[GitHub Actions 47018451981](https://github.com/wxyskd-a11y/-AI-/actions/runs/47018451981)
+全部通过，包含 139 项测试、2 项 PostgreSQL 集成测试、四服务健康启动、
+连续两次 PostgreSQL 离线 smoke 和 API 重启后的健康检查。
+本次未执行真实 DeepSeek 调用，未验证真实输出质量或实际账单；验收后仅补充文档记录。
+

@@ -169,6 +169,11 @@ GitHub CI 额外连接真实 PostgreSQL 检查建表、迁移、重复初始化�
 已通过，包括 Compose 校验、`make lint`、26 项单元测试、四服务健康启动、
 真实数据库集成测试，以及 API 重启后的健康检查和重复初始化。这是 M0 的历史验收记录。
 
+M1 修复验收（2026-12-03）：代码提交 `26218e9` 的
+[GitHub Actions](https://github.com/wxyskd-a11y/-AI-/actions/runs/47018451981) 全部通过：
+139 项测试、2 项 PostgreSQL 集成测试、lint、四服务健康启动、同一 PostgreSQL 连续两次离线 smoke，
+以及 API 重启检查。真实 DeepSeek 调用未在本次修复中执行；离线费用为 fixture 的估算值。
+
 没有 Docker 时，可安装 Python 3.11 和 uv，在 `services/drama-api` 目录执行：
 
 ```sh
