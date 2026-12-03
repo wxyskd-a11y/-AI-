@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, select, update
 
 from app.models.tables import episodes, shots, utcnow, voice_tasks
 from app.models.voice import VoiceSynthesizeResponse, VoiceTaskResponse
 from app.providers.storage.base import ObjectStorage
 from app.providers.tts.base import TTSProvider
+from app.services.media_coordination import require_no_render, worker_lock
 from app.services.script_service import NotFound
 from app.services.voice_service import CallLogger, synthesize_episode
 
@@ -27,6 +27,7 @@ def submit(engine: Engine, episode_id: UUID) -> VoiceTaskResponse:
         ).scalar_one_or_none()
         if episode is None:
             raise NotFound(f"剧集不存在：{episode_id}")
+        require_no_render(connection, episode_id)
         has_shots = connection.execute(
             select(shots.c.id).where(shots.c.episode_id == episode_id).limit(1)
         ).scalar_one_or_none()
@@ -75,30 +76,6 @@ def get(engine: Engine, task_id: UUID) -> VoiceTaskResponse:
     return VoiceTaskResponse.model_validate(row)
 
 
-@contextmanager
-def _worker_lock(engine: Engine):
-    if engine.dialect.name != "postgresql":  # SQLite unit tests run one worker explicitly.
-        yield True
-        return
-    with engine.connect() as connection:
-        acquired = connection.execute(
-            text("SELECT pg_try_advisory_lock(:key)"), {"key": WORKER_LOCK}
-        ).scalar_one()
-        try:
-            connection.commit()
-            yield acquired
-        finally:
-            if acquired:
-                try:
-                    connection.execute(
-                        text("SELECT pg_advisory_unlock(:key)"), {"key": WORKER_LOCK}
-                    )
-                    connection.commit()
-                except Exception:
-                    connection.invalidate()
-                    raise
-
-
 class VoiceWorker:
     def __init__(
         self, engine: Engine, tts: TTSProvider, storage: ObjectStorage, call_logger: CallLogger
@@ -109,7 +86,7 @@ class VoiceWorker:
         self.call_logger = call_logger
 
     def run_once(self) -> bool:
-        with _worker_lock(self.engine) as acquired:
+        with worker_lock(self.engine, WORKER_LOCK) as acquired:
             if not acquired:
                 return False
             with self.engine.begin() as connection:

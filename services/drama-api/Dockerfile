@@ -1,6 +1,10 @@
 FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 RUFF_CACHE_DIR=/tmp/ruff-cache
 WORKDIR /app
+# FFmpeg encodes the MP4; Noto Sans CJK supplies Chinese subtitle glyphs.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
 COPY services/drama-api/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY services/drama-api/ ./

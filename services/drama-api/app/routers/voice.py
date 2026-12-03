@@ -14,6 +14,7 @@ from app.models.voice import (
     VoiceTaskResponse,
 )
 from app.services import voice_service, voice_tasks
+from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
 
 router = APIRouter(tags=["voice"])
@@ -53,13 +54,15 @@ def assign_voices(payload: VoiceAssignRequest, request: Request) -> VoiceAssignR
     response_model=VoiceTaskResponse,
     status_code=202,
     summary="为一集的每个镜头生成配音并上传对象存储",
-    responses=_ERRORS,
+    responses={**_ERRORS, 409: {"model": ErrorResponse}},
 )
 def synthesize(
     payload: EpisodeIdRequest, request: Request, response: Response
 ) -> VoiceTaskResponse:
     try:
         task = voice_tasks.submit(request.app.state.engine, payload.episode_id)
+    except EpisodeBusy as exc:
+        raise HTTPException(409, detail={"code": "EPISODE_BUSY", "message": str(exc)}) from exc
     except (NotFound, ValueError) as exc:
         raise _http_error(exc) from exc
     response.headers["Location"] = f"/voice/tasks/{task.task_id}"

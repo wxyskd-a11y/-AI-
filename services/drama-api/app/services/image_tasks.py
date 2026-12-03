@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, select, update
 
 from app.models.image import CharacterRefsResult, EpisodeImageResult, ImageTaskResponse
 from app.models.tables import characters, episodes, image_tasks, projects, shots, utcnow
@@ -19,6 +18,7 @@ from app.services.image_service import (
     generate_character_refs,
     generate_episode_images,
 )
+from app.services.media_coordination import require_no_render, worker_lock
 from app.services.script_service import NotFound
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,7 @@ def submit_episode_images(
         )
         if episode is None:
             raise NotFound(f"剧集不存在：{episode_id}")
+        require_no_render(connection, episode_id)
         known_shots = set(
             connection.execute(
                 select(shots.c.shot_no).where(shots.c.episode_id == episode_id)
@@ -177,30 +178,6 @@ def get(engine: Engine, task_id: UUID) -> ImageTaskResponse:
     return ImageTaskResponse.model_validate(row)
 
 
-@contextmanager
-def _worker_lock(engine: Engine):
-    if engine.dialect.name != "postgresql":  # SQLite unit tests run one worker explicitly.
-        yield True
-        return
-    with engine.connect() as connection:
-        acquired = connection.execute(
-            text("SELECT pg_try_advisory_lock(:key)"), {"key": WORKER_LOCK}
-        ).scalar_one()
-        try:
-            connection.commit()
-            yield acquired
-        finally:
-            if acquired:
-                try:
-                    connection.execute(
-                        text("SELECT pg_advisory_unlock(:key)"), {"key": WORKER_LOCK}
-                    )
-                    connection.commit()
-                except Exception:
-                    connection.invalidate()
-                    raise
-
-
 class ImageWorker:
     def __init__(
         self,
@@ -218,7 +195,7 @@ class ImageWorker:
         self.sleep_fn = sleep_fn
 
     def run_once(self) -> bool:
-        with _worker_lock(self.engine) as acquired:
+        with worker_lock(self.engine, WORKER_LOCK) as acquired:
             if not acquired:
                 return False
             with self.engine.begin() as connection:

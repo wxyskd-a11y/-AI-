@@ -29,6 +29,7 @@ def test_schema_bootstrap_and_constraints():
                 "llm_calls",
                 "voice_tasks",
                 "image_tasks",
+                "render_tasks",
             }
             assert required <= names
             for table in required:
