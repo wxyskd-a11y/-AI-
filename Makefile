@@ -1,6 +1,6 @@
 COMPOSE ?= docker compose
 
-.PHONY: up down test lint fixtures smoke smoke-live smoke-m2 smoke-m3 smoke-m4
+.PHONY: up down test lint fixtures smoke smoke-live smoke-m2 smoke-m3 smoke-m4 smoke-m5
 
 up:
 	$(COMPOSE) up --build --detach --wait --wait-timeout 300
@@ -34,6 +34,10 @@ smoke-m3:
 # Real FFmpeg/MinIO and Postgres with offline text and mock media.
 smoke-m4:
 	$(COMPOSE) exec -T -e RUN_M4_SMOKE=1 drama-api python scripts/smoke_m4.py
+
+# Real Postgres, FFmpeg and MinIO with mock key-shot clips.
+smoke-m5:
+	$(COMPOSE) exec -T -e RUN_M5_SMOKE=1 drama-api python scripts/smoke_m5.py
 
 # Same flow against the real DeepSeek endpoint. Costs money; needs a key.
 smoke-live:

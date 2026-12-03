@@ -187,7 +187,7 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 
 M4 使用 M2 的配音和句级时间轴、M3 的静态分镜，输出带烧录字幕的 MP4，另存一份 UTF-8 SRT。
 项目画幅为 `16:9` 时输出 1280×720，`9:16` 时输出 720×1280，统一 24 fps、H.264/AAC。
-`render_mode=ai_video` 的镜头在 M4 仍按静图和运镜处理。暂不接入 AI 视频、背景音乐或发布。
+M4 可单独以静图运镜成片，也可使用 M5 为关键镜头准备的短片。
 
 ```bash
 # 启动后，确认这集已完成配音与生图，再提交渲染
@@ -221,6 +221,40 @@ curl -X POST http://localhost:5678/webhook/drama-m4 \
 
 `make smoke-m4` 使用离线剧本样本、mock 配音和生图，实测 Postgres、FFmpeg、MinIO 的完整成片链路。
 它会把产物留在本地测试环境。Docker 镜像安装 FFmpeg 和 Noto Sans CJK 中文字体，Python 依赖不变。
+
+## M5：关键镜头视频升级（可选）
+
+默认流程仍使用 M4 的静图运镜。M5 只处理同时满足 `importance=high` 和
+`render_mode=ai_video` 的镜头，按镜号选取，每集最多 20% 且不超过 12 镜。
+当前 `VIDEO_PROVIDER=mock` 使用已有分镜图生成测试短片，不调用真实视频模型。
+
+```bash
+# 等配音、生图结束，再提交视频升级
+curl -X POST http://localhost:8000/video/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 用返回的 task_id 查询
+curl 'http://localhost:8000/video/tasks/<TASK_ID>'
+
+# 视频任务结束后，照常提交整集渲染
+curl -X POST http://localhost:8000/render/episode \
+  -H 'Content-Type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+```
+
+已有短片默认复用。`overwrite: true` 会重做，失败时保留旧片。缺失或无法读取短片时，
+成片回退到静图，需要升级但用回静图的镜号会出现在成片的 `fallback_shot_nos`。
+字幕、配音和镜头时长仍由 M4 控制；短片过长会裁切，过短会冻结最后一帧。
+视频任务的每次适配器调用都会写入 `llm_calls`，mock 成本为零。
+
+在原有 [n8n 工作流](workflows/m4-episode.json) 中启用这一分支时，传
+`"upgrade_key_shots": true`。已导入旧工作流的实例需先替换旧版本再发布，
+两个版本使用同一个 webhook 路径。视频任务结束后，无论全部、部分成功还是失败，
+工作流都会尝试产出带字幕的整集成片。
+
+运行 `make smoke-m5` 验证真实 Postgres、MinIO 和 FFmpeg。无 Docker 时可运行
+`python scripts/smoke_m5.py --offline --output data/m5-preview`，使用 SQLite、内存对象存储和本机 FFmpeg。
 
 ## 在 GitHub 上使用
 

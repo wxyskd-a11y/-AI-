@@ -18,7 +18,7 @@ from app.project_config import prompt_settings, shot_count_range
 from app.providers.llm.base import LLMProvider
 from app.rules import finalize_shots, high_limit, validate_storyboard_shape
 from app.services import prompts
-from app.services.media_coordination import require_no_render
+from app.services.media_coordination import require_no_render, require_no_video
 from app.services.schema_hint import build_schema_hint
 from app.services.script_service import NotFound, get_characters, get_episode, get_project
 
@@ -146,6 +146,7 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
             select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
         ).scalar_one()
         require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
         connection.execute(delete(shots).where(shots.c.episode_id == episode_id))
         if rows:
             connection.execute(shots.insert(), rows)

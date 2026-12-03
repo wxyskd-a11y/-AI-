@@ -11,7 +11,7 @@ from app.models.tables import episodes, shots, utcnow, voice_tasks
 from app.models.voice import VoiceSynthesizeResponse, VoiceTaskResponse
 from app.providers.storage.base import ObjectStorage
 from app.providers.tts.base import TTSProvider
-from app.services.media_coordination import require_no_render, worker_lock
+from app.services.media_coordination import require_no_render, require_no_video, worker_lock
 from app.services.script_service import NotFound
 from app.services.voice_service import CallLogger, synthesize_episode
 
@@ -28,6 +28,7 @@ def submit(engine: Engine, episode_id: UUID) -> VoiceTaskResponse:
         if episode is None:
             raise NotFound(f"剧集不存在：{episode_id}")
         require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
         has_shots = connection.execute(
             select(shots.c.id).where(shots.c.episode_id == episode_id).limit(1)
         ).scalar_one_or_none()

@@ -11,6 +11,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.providers.storage.base import StorageError
+from app.providers.video.base import has_mp4_header
+
 FPS = 24
 SAMPLE_RATE = 48_000
 SAMPLES_PER_FRAME = SAMPLE_RATE // FPS
@@ -40,6 +43,17 @@ class RenderShot:
     image_url: str
     audio_url: str | None
     captions: tuple[Caption, ...]
+    video_url: str | None = None
+    wants_video: bool = False
+
+
+@dataclass(frozen=True)
+class RenderedFiles:
+    video: Path
+    subtitle: Path
+    subtitle_count: int
+    video_shot_count: int = 0
+    fallback_shot_nos: tuple[int, ...] = ()
 
 
 def _clock(seconds: float, *, srt: bool) -> str:
@@ -124,7 +138,7 @@ def motion_filter(motion: str, frames: int, width: int, height: int) -> str:
     )
 
 
-def _run(directory: Path, *args: str, timeout: int = 180) -> None:
+def run_ffmpeg(directory: Path, *args: str, timeout: int = 180) -> None:
     try:
         subprocess.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
@@ -153,11 +167,85 @@ def _image_type(data: bytes) -> str:
     raise RenderError("INVALID_RENDER_MEDIA")
 
 
+def image_input(directory: Path, data: bytes) -> list[str]:
+    name = f"frame.{_image_type(data)}"
+    (directory / name).write_bytes(data)
+    return ["-f", "image2", "-pattern_type", "none", "-i", name]
+
+
+def _encode_shot(
+    directory: Path,
+    inputs: list[str],
+    vf: str,
+    frames: int,
+    segment: str,
+    *,
+    stream: str = "0:v:0",
+) -> None:
+    run_ffmpeg(
+        directory,
+        "-filter_threads",
+        "1",
+        "-threads",
+        "2",
+        *inputs,
+        "-map",
+        stream,
+        "-abort_on",
+        "empty_output",
+        "-frames:v",
+        str(frames),
+        "-vf",
+        vf,
+        "-an",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "2",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "21",
+        "-bf",
+        "0",
+        "-video_track_timescale",
+        "24000",
+        segment,
+    )
+
+
+def _encode_clip(
+    directory: Path,
+    data: bytes,
+    shot: RenderShot,
+    width: int,
+    height: int,
+    caps: str,
+    segment: str,
+) -> None:
+    if not has_mp4_header(data):
+        raise RenderError("INVALID_VIDEO_CLIP")
+    (directory / "clip.mp4").write_bytes(data)
+    vf = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+        f"setsar=1,setpts=PTS-STARTPTS,fps={FPS},"
+        f"tpad=stop_mode=clone:stop={shot.frames},format=yuv420p{caps}"
+    )
+    _encode_shot(
+        directory,
+        ["-protocol_whitelist", "file", "-f", "mov", "-i", "clip.mp4"],
+        vf,
+        shot.frames,
+        segment,
+        stream="0:V:0",
+    )
+
+
 def _pcm(directory: Path, samples: int, data: bytes | None) -> bytes:
     if data is None:
         return bytes(samples * 2)
     (directory / "input.wav").write_bytes(data)
-    _run(
+    run_ffmpeg(
         directory,
         "-f",
         "wav",
@@ -184,60 +272,49 @@ def _pcm(directory: Path, samples: int, data: bytes | None) -> bytes:
 
 def render_files(
     directory: Path, shots: list[RenderShot], aspect: str, read_asset: Callable[[str], bytes]
-) -> tuple[Path, Path, int]:
+) -> RenderedFiles:
     width, height = SIZES[aspect]
     entries = ["ffconcat version 1.0"]
     captions: list[Caption] = []
     frame = 0
+    used_video = 0
+    fallback: list[int] = []
     deadline = time.monotonic() + MAX_RENDER_SECONDS
     with wave.open(str(directory / "timeline.wav"), "wb") as audio:
         audio.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
         for index, shot in enumerate(shots, 1):
             if time.monotonic() >= deadline:
                 raise RenderError("RENDER_TIMEOUT")
-            image = read_asset(shot.image_url)
-            source = f"frame.{_image_type(image)}"
-            (directory / source).write_bytes(image)
-            vf = motion_filter(shot.motion, shot.frames, width, height)
+            caps = ""
             if shot.captions:
                 (directory / "captions.ass").write_text(
                     make_ass(shot.captions, width, height), encoding="utf-8"
                 )
-                vf += ",ass=captions.ass"
+                caps = ",ass=captions.ass"
             segment = f"segment-{index:04}.mp4"
-            _run(
-                directory,
-                "-filter_threads",
-                "1",
-                "-threads",
-                "2",
-                "-f",
-                "image2",
-                "-pattern_type",
-                "none",
-                "-i",
-                source,
-                "-map",
-                "0:v:0",
-                "-frames:v",
-                str(shot.frames),
-                "-vf",
-                vf,
-                "-an",
-                "-c:v",
-                "libx264",
-                "-threads",
-                "2",
-                "-preset",
-                "veryfast",
-                "-crf",
-                "21",
-                "-bf",
-                "0",
-                "-video_track_timescale",
-                "24000",
-                segment,
-            )
+            used_clip = False
+            if shot.video_url:
+                try:
+                    _encode_clip(
+                        directory, read_asset(shot.video_url), shot, width, height, caps, segment
+                    )
+                    used_video += 1
+                    used_clip = True
+                except StorageError:
+                    pass
+                except RenderError as exc:
+                    if exc.code not in {
+                        "INVALID_VIDEO_CLIP",
+                        "INVALID_RENDER_MEDIA",
+                        "FFMPEG_FAILED",
+                    }:
+                        raise
+            if not used_clip:
+                if shot.wants_video:
+                    fallback.append(shot.number)
+                inputs = image_input(directory, read_asset(shot.image_url))
+                vf = motion_filter(shot.motion, shot.frames, width, height)
+                _encode_shot(directory, inputs, vf + caps, shot.frames, segment)
             data = read_asset(shot.audio_url) if shot.audio_url else None
             audio.writeframesraw(_pcm(directory, shot.frames * SAMPLES_PER_FRAME, data))
             entries.extend((f"file {segment}", f"duration {shot.frames / FPS:.9f}"))
@@ -249,7 +326,7 @@ def render_files(
 
     (directory / "concat.ffconcat").write_text("\n".join(entries) + "\n", encoding="ascii")
     video, subtitle = directory / "episode.mp4", directory / "episode.srt"
-    _run(
+    run_ffmpeg(
         directory,
         "-f",
         "concat",
@@ -276,7 +353,7 @@ def render_files(
     if not 0 < video.stat().st_size <= MAX_OUTPUT_BYTES:
         raise RenderError("RENDER_OUTPUT_TOO_LARGE")
     subtitle.write_text(make_srt(captions), encoding="utf-8")
-    return video, subtitle, len(captions)
+    return RenderedFiles(video, subtitle, len(captions), used_video, tuple(fallback))
 
 
 def frame_count(seconds: float) -> int:

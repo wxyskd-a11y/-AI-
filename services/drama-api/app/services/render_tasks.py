@@ -24,11 +24,13 @@ from app.models.tables import (
     voice_tasks,
 )
 from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
-from app.services.media_coordination import ACTIVE, EpisodeBusy, worker_lock
+from app.providers.video.base import MAX_CLIP_BYTES
+from app.services.media_coordination import ACTIVE, EpisodeBusy, require_no_video, worker_lock
 from app.services.render_media import (
     FPS,
     SIZES,
     Caption,
+    RenderedFiles,
     RenderError,
     RenderShot,
     frame_count,
@@ -139,6 +141,7 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                 raise ValueError(f"镜头 {number} 的字幕时间轴无效，请重新配音") from exc
         if not math.isfinite(seconds) or not 0 < seconds <= MAX_SECONDS:
             raise ValueError(f"镜头 {number} 的时长超出渲染范围")
+        wants_video = row["importance"] == "high" and row["render_mode"] == "ai_video"
         timeline.append(
             RenderShot(
                 number,
@@ -147,6 +150,8 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                 row["image_url"],
                 row["audio_url"],
                 tuple(cues),
+                video_url=row["video_url"] if wants_video else None,
+                wants_video=wants_video,
             )
         )
     if sum(item.frames for item in timeline) > MAX_SECONDS * FPS:
@@ -178,6 +183,7 @@ def submit(engine: Engine, episode_id: UUID) -> RenderTaskResponse:
         )
         if active is not None:
             return RenderTaskResponse.model_validate(active)
+        require_no_video(connection, episode_id)
         for table in (voice_tasks, image_tasks):
             if (
                 connection.execute(
@@ -225,18 +231,22 @@ class RenderWorker:
         self,
         engine: Engine,
         storage: ObjectStorage,
-        renderer: Callable = render_files,
+        renderer: Callable[..., RenderedFiles] = render_files,
     ):
         self.engine = engine
         self.storage = storage
         self.renderer = renderer
 
     def _read_asset(self, url: str) -> bytes:
-        _, key = parse_s3_url(url)
+        try:
+            _, key = parse_s3_url(url)
+        except ValueError as exc:
+            raise StorageError("非法的对象存储地址") from exc
         if self.storage.url_for(key) != url:
             raise StorageError("镜头产物不在当前配置的桶中")
         data = self.storage.read(key)
-        limit = MAX_AUDIO_BYTES if key.lower().endswith(".wav") else MAX_IMAGE_BYTES
+        suffix = Path(key).suffix.lower()
+        limit = {".wav": MAX_AUDIO_BYTES, ".mp4": MAX_CLIP_BYTES}.get(suffix, MAX_IMAGE_BYTES)
         if not data or len(data) > limit:
             raise RenderError("INVALID_RENDER_MEDIA")
         return data
@@ -246,11 +256,15 @@ class RenderWorker:
             source = _read_timeline(connection, episode_id)
         prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
         with TemporaryDirectory(prefix="drama-render-") as workdir:
-            video, srt, cue_count = self.renderer(
+            rendered = self.renderer(
                 Path(workdir), source.timeline, source.aspect, self._read_asset
             )
-            subtitle_url = self.storage.put(f"{prefix}/episode.srt", srt.read_bytes(), "text/plain")
-            video_url = self.storage.put(f"{prefix}/episode.mp4", video.read_bytes(), "video/mp4")
+            subtitle_url = self.storage.put(
+                f"{prefix}/episode.srt", rendered.subtitle.read_bytes(), "text/plain"
+            )
+            video_url = self.storage.put(
+                f"{prefix}/episode.mp4", rendered.video.read_bytes(), "video/mp4"
+            )
         width, height = SIZES[source.aspect]
         return source, RenderResult(
             video_url=video_url,
@@ -260,7 +274,9 @@ class RenderWorker:
             fps=FPS,
             duration_sec=round(sum(item.frames for item in source.timeline) / FPS, 3),
             shot_count=len(source.timeline),
-            subtitle_count=cue_count,
+            subtitle_count=rendered.subtitle_count,
+            video_shot_count=rendered.video_shot_count,
+            fallback_shot_nos=list(rendered.fallback_shot_nos),
         )
 
     def run_once(self) -> bool:

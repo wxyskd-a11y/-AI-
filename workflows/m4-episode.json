@@ -1,5 +1,5 @@
 {
-  "name": "AI 短剧 M1–M4 · 单集动态漫",
+  "name": "AI 短剧 M1–M5 · 单集动态漫",
   "nodes": [
     {
       "parameters": {
@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body ?? {};\nif (body.episode_id !== undefined) {\n  if (typeof body.episode_id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.episode_id)) {\n    throw new Error('episode_id 必须是 UUID');\n  }\n  return [{ json: { mode: 'existing', episode_id: body.episode_id } }];\n}\nconst number = body.episode_no ?? 1;\nconst count = body.episode_count ?? 3;\nif (!Number.isInteger(number) || !Number.isInteger(count) || number < 1 || number > count) {\n  throw new Error('episode_no 必须在 1 和 episode_count 之间');\n}\nif (typeof body.genre !== 'string' || !body.genre.trim() || typeof body.premise !== 'string' || !body.premise.trim()) {\n  throw new Error('请提供 genre 和 premise，或提供已有分镜的 episode_id');\n}\nconst outline = {genre: body.genre, premise: body.premise, episode_count: count};\nfor (const key of ['title', 'style_notes', 'aspect_ratio', 'target_duration_sec', 'content_mode']) {\n  if (body[key] !== undefined) outline[key] = body[key];\n}\nreturn [{ json: { mode: 'new', number, outline } }];"
+        "jsCode": "const body = $input.first().json.body ?? {};\nif (body.upgrade_key_shots !== undefined && typeof body.upgrade_key_shots !== 'boolean') {\n  throw new Error('upgrade_key_shots 必须是布尔值');\n}\nconst upgrade_key_shots = body.upgrade_key_shots ?? false;\nif (body.episode_id !== undefined) {\n  if (typeof body.episode_id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.episode_id)) {\n    throw new Error('episode_id 必须是 UUID');\n  }\n  return [{ json: { mode: 'existing', episode_id: body.episode_id, upgrade_key_shots } }];\n}\nconst number = body.episode_no ?? 1;\nconst count = body.episode_count ?? 3;\nif (!Number.isInteger(number) || !Number.isInteger(count) || number < 1 || number > count) {\n  throw new Error('episode_no 必须在 1 和 episode_count 之间');\n}\nif (typeof body.genre !== 'string' || !body.genre.trim() || typeof body.premise !== 'string' || !body.premise.trim()) {\n  throw new Error('请提供 genre 和 premise，或提供已有分镜的 episode_id');\n}\nconst outline = {genre: body.genre, premise: body.premise, episode_count: count};\nfor (const key of ['title', 'style_notes', 'aspect_ratio', 'target_duration_sec', 'content_mode']) {\n  if (body[key] !== undefined) outline[key] = body[key];\n}\nreturn [{ json: { mode: 'new', number, outline, upgrade_key_shots } }];"
       },
       "id": "04c00000-0000-4000-8000-000000000002",
       "name": "验证输入",
@@ -226,7 +226,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5600,
+        7150,
         0
       ]
     },
@@ -239,7 +239,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        6800,
+        8350,
         0
       ]
     },
@@ -489,7 +489,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5820,
+        7370,
         0
       ]
     },
@@ -502,7 +502,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        6040,
+        7590,
         0
       ]
     },
@@ -535,7 +535,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        6260,
+        7810,
         0
       ]
     },
@@ -550,10 +550,141 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        6260,
+        7810,
         150
       ],
       "webhookId": "04c00000-0000-4001-8000-000000000029"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05c00100-0000-4000-8000-000000000101",
+              "leftValue": "={{ $('验证输入').first().json.upgrade_key_shots ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "05c00000-0000-4000-8000-000000000101",
+      "name": "开启关键镜头升级？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/video/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $('汇合剧集').first().json.episode_id}) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "05c00000-0000-4000-8000-000000000102",
+      "name": "M5 提交视频升级",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5820,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://drama-api:8000/video/tasks/' + $('M5 提交视频升级').first().json.task_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "05c00000-0000-4000-8000-000000000103",
+      "name": "查询视频升级",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6040,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nconst terminal = ['completed','partial_failed','failed'];\nif (!terminal.includes(task.status) && !['queued','running'].includes(task.status)) throw new Error('未知视频任务状态');\nif (!terminal.includes(task.status) && Date.now() - Date.parse(task.created_at) > 30 * 60 * 1000) throw new Error('视频升级等待超时：' + task.task_id);\nreturn [{json:{...task,terminal:terminal.includes(task.status)}}];"
+      },
+      "id": "05c00000-0000-4000-8000-000000000104",
+      "name": "检查视频任务",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6260,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05c00100-0000-4000-8000-000000000105",
+              "leftValue": "={{ $json.terminal ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "05c00000-0000-4000-8000-000000000105",
+      "name": "视频任务已结束？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6480,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "05c00000-0000-4000-8000-000000000106",
+      "name": "等待视频升级",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        6480,
+        -80
+      ],
+      "webhookId": "05c00000-0000-4001-8000-000000000099"
     }
   ],
   "connections": {
@@ -813,7 +944,7 @@
       "main": [
         [
           {
-            "node": "M4 提交整集渲染",
+            "node": "开启关键镜头升级？",
             "type": "main",
             "index": 0
           }
@@ -894,6 +1025,86 @@
         [
           {
             "node": "查询渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "开启关键镜头升级？": {
+      "main": [
+        [
+          {
+            "node": "M5 提交视频升级",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M4 提交整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M5 提交视频升级": {
+      "main": [
+        [
+          {
+            "node": "查询视频升级",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询视频升级": {
+      "main": [
+        [
+          {
+            "node": "检查视频任务",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查视频任务": {
+      "main": [
+        [
+          {
+            "node": "视频任务已结束？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "视频任务已结束？": {
+      "main": [
+        [
+          {
+            "node": "M4 提交整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待视频升级",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待视频升级": {
+      "main": [
+        [
+          {
+            "node": "查询视频升级",
             "type": "main",
             "index": 0
           }

@@ -497,6 +497,7 @@ def generate_episode_images(
                 .where(shots.c.id == shot["id"])
                 .values(
                     image_url=stored_url,
+                    video_url=None,
                     cost=func.coalesce(shots.c.cost, 0) + rendered.cost_usd,
                     status=finished_status,
                     updated_at=stamp,
