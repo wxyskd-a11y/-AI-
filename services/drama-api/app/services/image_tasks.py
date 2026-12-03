@@ -18,7 +18,7 @@ from app.services.image_service import (
     generate_character_refs,
     generate_episode_images,
 )
-from app.services.media_coordination import require_no_render, worker_lock
+from app.services.media_coordination import require_no_render, require_no_video, worker_lock
 from app.services.script_service import NotFound
 
 logger = logging.getLogger(__name__)
@@ -112,6 +112,7 @@ def submit_episode_images(
         if episode is None:
             raise NotFound(f"剧集不存在：{episode_id}")
         require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
         known_shots = set(
             connection.execute(
                 select(shots.c.shot_no).where(shots.c.episode_id == episode_id)

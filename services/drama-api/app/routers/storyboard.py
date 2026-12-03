@@ -167,6 +167,7 @@ def read_episode_shots(episode_id: UUID, request: Request) -> EpisodeShotsRespon
             tags=row["tags"] or [],
             upgrade_reason=row["upgrade_reason"],
             image_url=row["image_url"],
+            video_url=row["video_url"],
             audio_url=row["audio_url"],
             duration_sec=row["duration_sec"],
             status=row["status"],

@@ -39,7 +39,9 @@ jobs:
         run: make smoke-m3
       - name: Render M4 and read the MP4 and SRT from MinIO
         run: make smoke-m4
-      - name: Import the M4 n8n workflow
+      - name: Verify M5 optional video upgrades and mixed MP4 from MinIO
+        run: make smoke-m5
+      - name: Import the M1–M5 n8n workflow
         run: |
           docker compose cp workflows/m4-episode.json n8n:/tmp/m4-episode.json
           docker compose exec -T n8n n8n import:workflow --input=/tmp/m4-episode.json

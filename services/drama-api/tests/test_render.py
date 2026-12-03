@@ -17,7 +17,7 @@ from app.providers.tts.wav import make_wav
 from app.services import image_tasks, voice_tasks
 from app.services import render_tasks as render_service
 from app.services.media_coordination import EpisodeBusy
-from app.services.render_media import Caption, RenderShot, make_ass, render_files
+from app.services.render_media import Caption, RenderedFiles, RenderShot, make_ass, render_files
 from app.services.render_tasks import RenderWorker
 
 CUE = "测试字幕 {样式}\\N"
@@ -114,7 +114,7 @@ def fake_renderer(directory, timeline, aspect, read):
     video.write_bytes(b"video")
     srt = directory / "test.srt"
     srt.write_bytes(b"subtitle")
-    return video, srt, 1
+    return RenderedFiles(video, srt, 1)
 
 
 def test_render_http_queue_dedup_and_publishes_after_success(
@@ -200,10 +200,9 @@ def test_ffmpeg_renders_24_fps_with_audio_and_burned_captions(tmp_path, aspect, 
         RenderShot(1, 13, "static", "still", None, ()),
         RenderShot(2, 15, "push_in", "still", "voice", (Caption(0.05, 0.45, CUE),)),
     ]
-    video, srt, count = render_files(
-        tmp_path, timeline, aspect, {"still": still, "voice": audio}.get
-    )
-    assert count == 1
+    rendered = render_files(tmp_path, timeline, aspect, {"still": still, "voice": audio}.get)
+    video, srt = rendered.video, rendered.subtitle
+    assert rendered.subtitle_count == 1
     assert "00:00:00,592 --> 00:00:00,992" in srt.read_text(encoding="utf-8")
     assert "｛样式｝＼N" in make_ass(timeline[1].captions, *size)
     probe = json.loads(
@@ -229,7 +228,7 @@ def test_ffmpeg_renders_24_fps_with_audio_and_burned_captions(tmp_path, aspect, 
 
     plain_dir = tmp_path / "plain"
     plain_dir.mkdir()
-    plain, _, _ = render_files(
+    plain = render_files(
         plain_dir,
         [timeline[0], RenderShot(2, 15, "push_in", "still", "voice", ())],
         aspect,
@@ -256,13 +255,13 @@ def test_ffmpeg_renders_24_fps_with_audio_and_burned_captions(tmp_path, aspect, 
             ]
         )
 
-    assert picture_at(video, "0.7") != picture_at(plain, "0.7")
-    assert picture_at(plain, "0.65") != picture_at(plain, "1.0")
+    assert picture_at(video, "0.7") != picture_at(plain.video, "0.7")
+    assert picture_at(plain.video, "0.65") != picture_at(plain.video, "1.0")
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg")
 def test_ffmpeg_accepts_all_motion_presets(tmp_path):
     still = make_png(140, 100, "presets")
     timeline = [RenderShot(i, 3, motion, "still", None, ()) for i, motion in enumerate(MOTIONS, 1)]
-    video, _, _ = render_files(tmp_path, timeline, "16:9", lambda _: still)
-    assert video.stat().st_size > 0
+    rendered = render_files(tmp_path, timeline, "16:9", lambda _: still)
+    assert rendered.video.stat().st_size > 0

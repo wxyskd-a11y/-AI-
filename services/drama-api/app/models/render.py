@@ -16,6 +16,8 @@ class RenderResult(BaseModel):
     duration_sec: float
     shot_count: int
     subtitle_count: int
+    video_shot_count: int = 0
+    fallback_shot_nos: list[int] = Field(default_factory=list)
 
 
 class RenderTaskResponse(BaseModel):

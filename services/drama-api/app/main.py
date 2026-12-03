@@ -16,14 +16,17 @@ from app.providers.image import build_image_provider
 from app.providers.llm.deepseek import DeepSeekProvider
 from app.providers.storage.s3 import S3Storage
 from app.providers.tts.mock import build_tts_provider
+from app.providers.video import build_video_provider
 from app.routers.health import router as health_router
 from app.routers.image import router as image_router
 from app.routers.render import router as render_router
 from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
+from app.routers.video import router as video_router
 from app.routers.voice import router as voice_router
 from app.services.image_tasks import ImageWorker
 from app.services.render_tasks import RenderWorker
+from app.services.video_tasks import VideoWorker
 from app.services.voice_tasks import VoiceWorker
 
 logger = logging.getLogger(__name__)
@@ -81,6 +84,7 @@ def create_app() -> FastAPI:
                 usd_cny_rate=float(settings.usd_cny_rate),
             )
             app.state.tts = build_tts_provider(settings.tts_provider)
+            video_provider = build_video_provider(settings.video_provider)
             image_provider = build_image_provider(
                 settings.image_provider,
                 gemini_api_key=settings.gemini_api_key.get_secret_value()
@@ -102,6 +106,7 @@ def create_app() -> FastAPI:
                     VoiceWorker(engine, app.state.tts, storage, app.state.call_logger),
                     ImageWorker(engine, image_provider, storage, app.state.call_logger),
                     RenderWorker(engine, storage),
+                    VideoWorker(engine, storage, video_provider, app.state.call_logger),
                 ):
                     tasks.append(asyncio.create_task(run_worker(worker, stop)))
             yield
@@ -114,7 +119,7 @@ def create_app() -> FastAPI:
                 storage.close()
             engine.dispose()
 
-    app = FastAPI(title="Drama API — M4", lifespan=lifespan)
+    app = FastAPI(title="Drama API — M5", lifespan=lifespan)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -139,4 +144,5 @@ def create_app() -> FastAPI:
     app.include_router(voice_router)
     app.include_router(image_router)
     app.include_router(render_router)
+    app.include_router(video_router)
     return app
