@@ -1,8 +1,11 @@
 """Run explicitly against a real database; all test data is rolled back."""
 
+from uuid import uuid4
+
 import psycopg
 import pytest
 
+from app import database
 from app.config import load_settings
 from app.database import connect, initialize_database
 
@@ -72,3 +75,23 @@ def test_schema_bootstrap_and_constraints():
             )
         finally:
             connection.rollback()
+
+
+def test_migrations_preserve_literal_percent_and_run_once(tmp_path, monkeypatch):
+    settings = load_settings()
+    version = f"9999_percent_regression_{uuid4().hex}.sql"
+    (tmp_path / version).write_text(
+        "SELECT format('%I', 'quoted_identifier'); SELECT '100% literal %s';",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(database, "MIGRATIONS_DIR", tmp_path)
+    try:
+        initialize_database(settings)
+        initialize_database(settings)
+        with connect(settings) as connection:
+            assert connection.execute(
+                "SELECT count(*) FROM schema_migrations WHERE version = %s", (version,)
+            ).fetchone() == (1,)
+    finally:
+        with connect(settings) as connection:
+            connection.execute("DELETE FROM schema_migrations WHERE version = %s", (version,))

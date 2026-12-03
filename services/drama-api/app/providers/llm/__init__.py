@@ -1,1 +1,1 @@
-﻿"""Text LLM adapters."""
+"""Text LLM adapters."""

@@ -165,6 +165,8 @@ services/drama-api/app/
 
 `app/database.py` 启动时先跑 `schema.sql`，再按文件名顺序执行 `db/migrations/*.sql`，
 用 `schema_migrations` 表记录已应用版本，全程持有 advisory lock。
+初始化与迁移 SQL 文件通过 `no_parameters=True` 执行，保留 PostgreSQL 的 `%I` 和字面百分号，
+避免 psycopg 将它们解释为参数占位符。带参的迁移版本登记仍使用正常的 SQLAlchemy 参数绑定。
 
 代码侧用 SQLAlchemy Core `Table` 描述同一批表；测试用 SQLite 内存库 `metadata.create_all()`，
 `tests/test_schema_parity.py` 逐表比对 SQL 与模型列名，防止两边漂移。
@@ -261,4 +263,10 @@ pydantic 字段错误、业务规则不满足）写进下一轮 prompt 的 `## �
 3. `python scripts/smoke_m1.py` 后库里应有：1 个 project、≥3 个 characters、3 个 episodes、
    第 1 集 12–18 条 shots，high 占比 ≤ 20%，`llm_calls` ≥ 3 条。
 4. smoke 会打印本次 token 总量与费用估算（CNY 与 USD）。
+
+2026-12-03 修复检查：138 项本地测试、服务代码与 smoke 脚本的 Ruff 规则和格式检查、
+`uv lock --check`、SQLite 离线 smoke 均通过。离线产物为 1 项目、4 角色、3 集、15 镜头，
+high 为 3/15；费用显示来自 fixture，不是真实账单。
+真实 PostgreSQL 集成测试额外覆盖含 `%I`、`%s` 与字面百分号的迁移，验证只登记一次；
+结构对照测试与应用共用 SQL 文件定位方式，兼容仓库和容器目录。
 

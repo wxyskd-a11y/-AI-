@@ -36,7 +36,14 @@ from sqlalchemy import create_engine, func, select  # noqa: E402
 from app.config import load_settings  # noqa: E402
 from app.database import create_engine_for, initialize_database, make_call_logger  # noqa: E402
 from app.models.script import OutlineRequest  # noqa: E402
-from app.models.tables import characters, episodes, llm_calls, metadata, projects, shots  # noqa: E402
+from app.models.tables import (  # noqa: E402
+    characters,
+    episodes,
+    llm_calls,
+    metadata,
+    projects,
+    shots,
+)
 from app.providers.llm.deepseek import DeepSeekProvider  # noqa: E402
 from app.providers.llm.fixture import FixtureProvider, load_deepseek_response  # noqa: E402
 from app.providers.llm.pricing import estimate_cost_cny, is_peak  # noqa: E402
@@ -45,15 +52,12 @@ from app.services.script_service import create_outline, generate_episode_script 
 from app.services.storyboard_service import split_storyboard  # noqa: E402
 
 DEFAULT_PREMISE = (
-    "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，"
-    "她带着十年后的记忆，决定先一步掀了桌子。"
+    "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，她带着十年后的记忆，决定先一步掀了桌子。"
 )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="M1 smoke test: outline -> script -> storyboard"
-    )
+    parser = argparse.ArgumentParser(description="M1 smoke test: outline -> script -> storyboard")
     parser.add_argument("--genre", default="重生逆袭", help="题材，默认 重生逆袭")
     parser.add_argument("--premise", default=DEFAULT_PREMISE, help="一句话设定")
     parser.add_argument("--title", default=None, help="剧名（不给就让模型自己想）")
@@ -154,9 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\n[2/3] 生成第 1 集剧本 …")
     episode = generate_episode_script(engine, provider, first_episode_id)
     for scene in episode.script.scenes:
-        print(
-            f"  场景{scene.scene_no}｜{scene.location}｜{scene.time_of_day}｜{scene.summary}"
-        )
+        print(f"  场景{scene.scene_no}｜{scene.location}｜{scene.time_of_day}｜{scene.summary}")
         for beat in scene.beats:
             if beat.type == "dialogue":
                 print(f"    {beat.speaker}（{beat.emotion}）：{beat.text}")
@@ -176,16 +178,10 @@ def main(argv: list[str] | None = None) -> int:
         if shot.upgrade_reason:
             print(f"      ! 降级原因：{shot.upgrade_reason}")
 
-    total_cny = (
-        outline.usage.cost_cny + episode.usage.cost_cny + storyboard.usage.cost_cny
-    )
-    total_usd = (
-        outline.usage.cost_usd + episode.usage.cost_usd + storyboard.usage.cost_usd
-    )
+    total_cny = outline.usage.cost_cny + episode.usage.cost_cny + storyboard.usage.cost_cny
+    total_usd = outline.usage.cost_usd + episode.usage.cost_usd + storyboard.usage.cost_usd
     prompt_tokens = (
-        outline.usage.prompt_tokens
-        + episode.usage.prompt_tokens
-        + storyboard.usage.prompt_tokens
+        outline.usage.prompt_tokens + episode.usage.prompt_tokens + storyboard.usage.prompt_tokens
     )
     completion_tokens = (
         outline.usage.completion_tokens
@@ -215,14 +211,10 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"  LLM 调用次数     {outline.usage.calls + episode.usage.calls + storyboard.usage.calls}"
     )
-    print(
-        f"  prompt tokens    {prompt_tokens}（命中 {hit_tokens} / 未命中 {miss_tokens}）"
-    )
+    print(f"  prompt tokens    {prompt_tokens}（命中 {hit_tokens} / 未命中 {miss_tokens}）")
     print(f"  completion token {completion_tokens}")
     print(f"  合计 tokens      {prompt_tokens + completion_tokens}")
-    print(
-        f"  本次费用         {money(total_cny)}  ≈ ${total_usd:.6f}（按 1 USD = 7.2 CNY）"
-    )
+    print(f"  本次费用         {money(total_cny)}  ≈ ${total_usd:.6f}（按 1 USD = 7.2 CNY）")
     print(f"  若全按高峰价     {money(peak_cost)}")
     print(f"  当前时段         {'高峰' if is_peak() else '空闲'}")
 
@@ -233,28 +225,18 @@ def main(argv: list[str] | None = None) -> int:
 
     checks: list[tuple[str, bool, str]] = []
     with engine.connect() as connection:
-        project_count = connection.execute(
-            select(func.count()).select_from(projects)
-        ).scalar_one()
+        project_count = connection.execute(select(func.count()).select_from(projects)).scalar_one()
         character_count = connection.execute(
             select(func.count()).select_from(characters)
         ).scalar_one()
-        episode_count = connection.execute(
-            select(func.count()).select_from(episodes)
-        ).scalar_one()
+        episode_count = connection.execute(select(func.count()).select_from(episodes)).scalar_one()
         shot_count = connection.execute(
-            select(func.count())
-            .select_from(shots)
-            .where(shots.c.episode_id == first_episode_id)
+            select(func.count()).select_from(shots).where(shots.c.episode_id == first_episode_id)
         ).scalar_one()
-        call_count = connection.execute(
-            select(func.count()).select_from(llm_calls)
-        ).scalar_one()
+        call_count = connection.execute(select(func.count()).select_from(llm_calls)).scalar_one()
 
     checks.append(("projects 表 1 条", project_count == 1, f"实际 {project_count}"))
-    checks.append(
-        ("characters 表 ≥3 条", character_count >= 3, f"实际 {character_count}")
-    )
+    checks.append(("characters 表 ≥3 条", character_count >= 3, f"实际 {character_count}"))
     checks.append(
         (
             f"episodes 表 {args.episode_count} 条",

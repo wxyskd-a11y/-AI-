@@ -1,14 +1,11 @@
 """Guard against drift between ``db/schema.sql`` and the SQLAlchemy tables."""
 
 import re
-from pathlib import Path
 
 import pytest
 
+from app.database import MIGRATIONS_DIR, SCHEMA_PATH
 from app.models.tables import metadata
-
-SCHEMA_PATH = Path(__file__).resolve().parents[3] / "db" / "schema.sql"
-MIGRATIONS_DIR = SCHEMA_PATH.parent / "migrations"
 
 _TABLE_BLOCK = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\);", re.S)
 _COLUMN = re.compile(r"^\s{4}([a-z_]+)\s", re.M)

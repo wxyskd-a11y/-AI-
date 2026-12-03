@@ -95,7 +95,11 @@ def connect(settings: Settings) -> Iterator[Any]:
 
 def _apply_schema(connection: Any) -> None:
     connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
-    connection.exec_driver_sql(SCHEMA_PATH.read_text(encoding="utf-8"))
+    # SQL files contain PostgreSQL format('%I', ...) and may contain literal %.
+    # With no parameters, bypass DBAPI binding instead of interpreting those as placeholders.
+    connection.exec_driver_sql(
+        SCHEMA_PATH.read_text(encoding="utf-8"), execution_options={"no_parameters": True}
+    )
 
 
 def _apply_migrations(connection: Any) -> None:
@@ -112,7 +116,9 @@ def _apply_migrations(connection: Any) -> None:
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         if path.name in applied:
             continue
-        connection.exec_driver_sql(path.read_text(encoding="utf-8"))
+        connection.exec_driver_sql(
+            path.read_text(encoding="utf-8"), execution_options={"no_parameters": True}
+        )
         connection.execute(
             schema_migrations.insert().values(version=path.name, applied_at=utcnow())
         )

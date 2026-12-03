@@ -76,8 +76,9 @@ make smoke        # 或 make smoke-live
 ## 在 GitHub 上使用
 
 GitHub 仓库存储代码，Actions 运行临时验收环境；它们不提供常驻 Docker 服务托管。
-推送后打开 **Actions → M0 infrastructure**，流水线会执行 lint、单元测试、启动四个服务、
-真实数据库结构/约束检查，以及 API 重启后的幂等初始化检查。CI 仅使用示例占位值，无需模型密钥。
+推送后打开 **Actions → M1 pipeline**，流水线会执行 lint、单元测试、启动四个服务、
+真实数据库结构/约束检查、M1 PostgreSQL 离线 smoke，以及 API 重启后的幂等初始化检查。
+CI 仅使用示例占位值，无需模型密钥。
 工作流结束后服务与数据会清理。
 
 要在浏览器内试运行，可打开 **Code → Codespaces → Create codespace**，在终端执行上面的
@@ -140,6 +141,8 @@ docker compose run --rm drama-api python -m app.database
 
 这是初始建表器；结构变更走 `db/migrations/*.sql`（启动时按文件名顺序应用，
 用 `schema_migrations` 表记录版本，全程持有 advisory lock）。
+SQL 文件不传入 DBAPI 参数，PostgreSQL `format('%I', ...)` 和字符串中的百分号保持原样，
+不会被 psycopg 误当作绑定参数。集成测试覆盖含百分号的迁移及重复执行。
 数据库、MinIO、n8n 分别持久化到 `postgres_data`、`minio_data`、`n8n_data` 命名卷。
 `make down` 保留这些卷。只有主动执行 `docker compose down --volumes` 才会删除数据。
 n8n 的 `N8N_ENCRYPTION_KEY` 需固定保存并随数据库一起备份。
@@ -162,7 +165,7 @@ GitHub CI 额外连接真实 PostgreSQL 检查建表、迁移、重复初始化�
 2026-12-03 验收记录：代码提交 `a846a74` 的
 [GitHub Actions 验收](https://github.com/wxyskd-a11y/-AI-/actions/runs/46997559355)
 已通过，包括 Compose 校验、`make lint`、26 项单元测试、四服务健康启动、
-真实数据库集成测试，以及 API 重启后的健康检查和重复初始化。本记录之后仅修改文档。
+真实数据库集成测试，以及 API 重启后的健康检查和重复初始化。这是 M0 的历史验收记录。
 
 没有 Docker 时，可安装 Python 3.11 和 uv，在 `services/drama-api` 目录执行：
 

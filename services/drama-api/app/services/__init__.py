@@ -1,1 +1,1 @@
-﻿"""Application services: prompt rendering, script and storyboard generation."""
+"""Application services: prompt rendering, script and storyboard generation."""
