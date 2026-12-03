@@ -9,7 +9,8 @@ from fastapi import APIRouter, HTTPException, Request
 from app.models.http import ErrorResponse
 from app.models.script import (
     EpisodeIdRequest,
-    Shot,
+    EpisodeShotsResponse,
+    ShotRead,
     StoryboardResponse,
     StoryboardStats,
 )
@@ -135,9 +136,10 @@ def read_project(project_id: UUID, request: Request) -> dict:
 @router.get(
     "/episodes/{episode_id}/shots",
     summary="查看一集已落库的分镜",
+    response_model=EpisodeShotsResponse,
     responses={404: {"model": ErrorResponse}},
 )
-def read_episode_shots(episode_id: UUID, request: Request) -> dict:
+def read_episode_shots(episode_id: UUID, request: Request) -> EpisodeShotsResponse:
     engine = _engine(request)
     episode = script_service.get_episode(engine, episode_id)
     if episode is None:
@@ -145,7 +147,7 @@ def read_episode_shots(episode_id: UUID, request: Request) -> dict:
     rows = storyboard_service.list_shots(engine, episode_id)
     payload = []
     for row in rows:
-        shot = Shot(
+        shot = ShotRead(
             shot_no=row["shot_no"],
             scene=row["scene"] or "",
             shot_size=row["shot_size"] or "medium",
@@ -158,11 +160,14 @@ def read_episode_shots(episode_id: UUID, request: Request) -> dict:
             motion_preset=row["motion_preset"] or "static",
             tags=row["tags"] or [],
             upgrade_reason=row["upgrade_reason"],
+            audio_url=row["audio_url"],
+            duration_sec=row["duration_sec"],
+            status=row["status"],
         )
-        payload.append(shot.model_dump(mode="json"))
-    return {
-        "episode_id": str(episode_id),
-        "episode_no": episode["episode_no"],
-        "shot_count": len(payload),
-        "shots": payload,
-    }
+        payload.append(shot)
+    return EpisodeShotsResponse(
+        episode_id=episode_id,
+        episode_no=episode["episode_no"],
+        shot_count=len(payload),
+        shots=payload,
+    )

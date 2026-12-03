@@ -20,7 +20,15 @@ def test_schema_bootstrap_and_constraints():
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
             ).fetchall()
             names = {row[0] for row in tables}
-            required = {"projects", "characters", "episodes", "shots", "assets", "llm_calls"}
+            required = {
+                "projects",
+                "characters",
+                "episodes",
+                "shots",
+                "assets",
+                "llm_calls",
+                "voice_tasks",
+            }
             assert required <= names
             for table in required:
                 columns = connection.execute(

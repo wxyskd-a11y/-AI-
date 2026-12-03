@@ -411,3 +411,16 @@ class StoryboardResponse(BaseModel):
     usage: UsageModel
     attempts: int
     warnings: list[str] = Field(default_factory=list)
+
+
+class ShotRead(Shot):
+    audio_url: str | None = None
+    duration_sec: float | None = None
+    status: str
+
+
+class EpisodeShotsResponse(BaseModel):
+    episode_id: UUID
+    episode_no: int
+    shot_count: int
+    shots: list[ShotRead]

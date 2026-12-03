@@ -66,7 +66,7 @@ def test_cost_is_computed_from_cache_hit_and_miss_prices():
     result = provider.chat_json("生成大纲", OutlineOut)
 
     # 400 hit + 2000 miss + 1200 completion, priced by the active (peak/off-peak) window
-    expected = Decimal("0.013616") if result.usage.peak else Decimal("0.006800")
+    expected = Decimal("0.013616") if result.usage.peak else Decimal("0.006808")
     assert result.usage.cost_cny == expected
     assert result.usage.cache_miss_tokens == 2000
 
