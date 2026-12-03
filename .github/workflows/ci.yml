@@ -30,7 +30,9 @@ jobs:
           curl --fail http://localhost:5678/healthz/readiness
           docker compose exec -T drama-api python -m pytest tests/integration_schema.py
       - name: Replay M1 pipeline against real Postgres
-        run: docker compose run --rm drama-api python scripts/smoke_m1.py --pg
+        run: |
+          docker compose run --rm drama-api python scripts/smoke_m1.py --pg
+          docker compose run --rm drama-api python scripts/smoke_m1.py --pg
       - name: Restart API and verify repeatable bootstrap
         run: |
           docker compose restart drama-api

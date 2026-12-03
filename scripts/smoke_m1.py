@@ -129,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
 
     engine, label = build_engine(args)
     print(f"数据库：{label}")
+    with engine.connect() as connection:
+        previous_call_ids = set(connection.execute(select(llm_calls.c.id)).scalars())
 
     provider = build_provider(engine, live=live)
     print(f"模型：{provider.model}")
@@ -225,16 +227,27 @@ def main(argv: list[str] | None = None) -> int:
 
     checks: list[tuple[str, bool, str]] = []
     with engine.connect() as connection:
-        project_count = connection.execute(select(func.count()).select_from(projects)).scalar_one()
-        character_count = connection.execute(
-            select(func.count()).select_from(characters)
+        project_count = connection.execute(
+            select(func.count()).select_from(projects).where(projects.c.id == outline.project_id)
         ).scalar_one()
-        episode_count = connection.execute(select(func.count()).select_from(episodes)).scalar_one()
+        character_count = connection.execute(
+            select(func.count())
+            .select_from(characters)
+            .where(characters.c.project_id == outline.project_id)
+        ).scalar_one()
+        episode_count = connection.execute(
+            select(func.count())
+            .select_from(episodes)
+            .where(episodes.c.project_id == outline.project_id)
+        ).scalar_one()
         shot_count = connection.execute(
             select(func.count()).select_from(shots).where(shots.c.episode_id == first_episode_id)
         ).scalar_one()
-        call_count = connection.execute(select(func.count()).select_from(llm_calls)).scalar_one()
+        call_count = len(
+            set(connection.execute(select(llm_calls.c.id)).scalars()) - previous_call_ids
+        )
 
+    print("  以下项目、角色和集数仅统计本轮产物；调用记录仅统计本轮新增。")
     checks.append(("projects 表 1 条", project_count == 1, f"实际 {project_count}"))
     checks.append(("characters 表 ≥3 条", character_count >= 3, f"实际 {character_count}"))
     checks.append(
