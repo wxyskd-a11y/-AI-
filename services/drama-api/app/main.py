@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,9 +12,28 @@ from app.config import load_settings
 from app.database import create_engine_for, initialize_database, make_call_logger
 from app.models.http import ErrorDetail, ErrorResponse
 from app.providers.llm.deepseek import DeepSeekProvider
+from app.providers.storage.s3 import S3Storage
+from app.providers.tts.mock import build_tts_provider
 from app.routers.health import router as health_router
 from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
+from app.routers.voice import router as voice_router
+from app.services.voice_tasks import VoiceWorker
+
+logger = logging.getLogger(__name__)
+
+
+async def run_voice_worker(worker: VoiceWorker, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            if await run_in_threadpool(worker.run_once):
+                continue
+        except Exception:
+            logger.exception("Voice queue database operation failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=1.0)
+        except TimeoutError:
+            pass
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
@@ -33,22 +54,42 @@ def create_app() -> FastAPI:
             ) from None
 
         engine = create_engine_for(settings)
-        app.state.engine = engine
-        app.state.provider = DeepSeekProvider(
-            api_key=settings.deepseek_api_key.get_secret_value()
-            if settings.deepseek_api_key
-            else None,
-            base_url=settings.deepseek_base_url,
-            model=settings.deepseek_model,
-            call_logger=make_call_logger(engine),
-            usd_cny_rate=float(settings.usd_cny_rate),
-        )
+        stop = asyncio.Event()
+        worker_task = None
+        storage = None
         try:
+            app.state.engine = engine
+            app.state.call_logger = make_call_logger(engine)
+            app.state.provider = DeepSeekProvider(
+                api_key=settings.deepseek_api_key.get_secret_value()
+                if settings.deepseek_api_key
+                else None,
+                base_url=settings.deepseek_base_url,
+                model=settings.deepseek_model,
+                call_logger=app.state.call_logger,
+                usd_cny_rate=float(settings.usd_cny_rate),
+            )
+            app.state.tts = build_tts_provider(settings.tts_provider)
+            storage = S3Storage(
+                endpoint=settings.minio_endpoint,
+                bucket=settings.minio_bucket,
+                access_key=settings.minio_root_user,
+                secret_key=settings.minio_root_password.get_secret_value(),
+            )
+            app.state.storage = storage
+            if engine.dialect.name == "postgresql":
+                worker = VoiceWorker(engine, app.state.tts, storage, app.state.call_logger)
+                worker_task = asyncio.create_task(run_voice_worker(worker, stop))
             yield
         finally:
+            stop.set()
+            if worker_task is not None:
+                await worker_task
+            if storage is not None:
+                storage.close()
             engine.dispose()
 
-    app = FastAPI(title="Drama API — M1", lifespan=lifespan)
+    app = FastAPI(title="Drama API — M2", lifespan=lifespan)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -70,4 +111,5 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(script_router)
     app.include_router(storyboard_router)
+    app.include_router(voice_router)
     return app

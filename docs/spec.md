@@ -307,3 +307,43 @@ CI 同样在真实 PostgreSQL 上连续运行两次 smoke，保留已有产物�
 全部成功：165项测试、3项PostgreSQL集成测试（含旧记录回填与约束）、两种画幅的PostgreSQL
 离线smoke、四服务健康启动和API重启。验收之后仅补充本记录，不改变运行代码。
 
+# M2：配音与对象存储
+
+M2 为 M1 已生成的分镜配音，上传私有 MinIO，并回写镜头时长、资产 URL、句级时间轴和调用成本。
+配音默认使用确定性的 mock 音调，既不联网，也不产生费用。生图、视频、FFmpeg、字幕烧录、
+真实人声服务和预算硬拦截不在本阶段。
+
+## HTTP 契约
+
+| 接口 | 入参 | 成功结果 |
+| --- | --- | --- |
+| `POST /voice/assign` | `project_id`、可选 `voices`（角色名到音色 ID） | 200，保留已有分配，支持手动覆盖 |
+| `POST /voice/synthesize` | `episode_id` | 202，返回 `task_id`、当前状态和查询地址（`Location`） |
+| `GET /voice/tasks/{task_id}` | UUID | 200，返回状态、结果、错误码和时间戳 |
+| `GET /episodes/{id}/shots` | UUID | 200，保留原有分镜字段，并回显 `audio_url`、`duration_sec` 和 `status` |
+
+错误采用统一结构。不存在的项目、剧集、任务返回 404 `NOT_FOUND`，缺少分镜、角色或音色
+不合法时返回 400 `INVALID_REQUEST`，模型校验失败返回 422 `VALIDATION_ERROR`。
+
+## 任务与存储
+
+- `0004_voice_tasks.sql` 创建任务表。状态为 `queued`、`running`、`completed`、
+  `partial_failed` 或 `failed`。同一集只允许一个排队中或运行中的任务。
+- API 内的单个 Postgres worker 以创建时间顺序执行任务。数据库锁防止多个 API 进程同时消费。
+  异常退出后，排队任务继续执行，运行中的任务标记 `VOICE_TASK_INTERRUPTED`。可手动重提，
+  已成功保存的镜头仍可使用。全部镜头失败时任务记 `VOICE_SYNTHESIS_FAILED`，部分失败则仍返回已完成的镜头。
+- 每个有声镜头输出一份 16 位 PCM WAV。先旁白，再对白，句间默认留 0.25 秒静音。
+  镜头时长是音频时长加 0.5 秒，最低 2 秒。无声镜头默认 4 秒，无音频 URL。
+- MinIO 使用路径式请求和 SigV4 认证，首次遇到桶不存在时建桶并重试上传。
+  对象键包含项目、集号和镜号，重跑会复用相同键。数据库存 `s3://桶/键`，以及 `shot_audio`
+  资产的句级时间轴。该地址由有权限的对象存储客户端读取。
+- 每次 TTS 尝试写入 `llm_calls`，使用文本字数和美元费用估算。单句最多尝试 3 次。
+  单次重配音失败时保留该镜头原有音频和下游状态，把失败写入任务结果并增加镜头重试计数。
+  显式重跑会再次合成和记账。
+
+## 验收
+
+- `make test` 覆盖音色分配、拼接时间、SigV4、任务提交与查询、失败状态和恢复。外部调用使用 mock。
+- `make smoke-m2` 需要运行中的 Compose，使用离线剧本数据与 mock 配音，实测 Postgres 排队、
+  HTTP 查询、计费记录、MinIO 上传和 WAV 读回。GitHub Actions 会运行此检查。
+- 没有新增第三方依赖。画幅、每集目标时长的含义沿用 M1，配音时长由实际音频和留白规则计算。

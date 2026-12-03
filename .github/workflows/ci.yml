@@ -1,4 +1,4 @@
-name: M1 pipeline
+name: Drama pipeline
 on:
   push:
   pull_request:
@@ -33,6 +33,8 @@ jobs:
         run: |
           docker compose run --rm drama-api python scripts/smoke_m1.py --pg --aspect-ratio 16:9
           docker compose run --rm drama-api python scripts/smoke_m1.py --pg --aspect-ratio 9:16 --target-duration-sec 120 --content-mode fan
+      - name: Verify the M2 queue and read WAV objects from MinIO
+        run: make smoke-m2
       - name: Restart API and verify repeatable bootstrap
         run: |
           docker compose restart drama-api

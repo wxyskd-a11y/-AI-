@@ -12,7 +12,10 @@ _COLUMN = re.compile(r"^\s{4}([a-z_]+)\s", re.M)
 
 
 def _sql_tables() -> dict[str, set[str]]:
-    text = SCHEMA_PATH.read_text(encoding="utf-8")
+    text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in (SCHEMA_PATH, *sorted(MIGRATIONS_DIR.glob("*.sql")))
+    )
     return {
         name: set(_COLUMN.findall(body))
         for name, body in _TABLE_BLOCK.findall(text)

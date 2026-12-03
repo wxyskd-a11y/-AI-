@@ -1,4 +1,4 @@
-# AI 短剧 · M1 剧本与分镜
+# AI 短剧 · M1 剧本与分镜 · M2 配音
 
 M1 在 M0 的基础设施之上接入 DeepSeek，把「一句设定」变成可直接渲染的分镜表：
 剧名与分集大纲、单集剧本（场景 + 对白 + 动作）、镜头表（景别、运镜、画面提示词、对白、重要性）。
@@ -96,6 +96,51 @@ make smoke        # 或 make smoke-live
 并断言库里确实有 1 个项目、≥3 个角色、3 集、第 1 集镜头数在项目目标时长推算范围内、high ≤ 20%、≥3 条调用记录。
 项目、角色和集数按本轮项目统计，调用记录按本轮新增统计；已有项目不会导致重复运行误报。
 PostgreSQL smoke 会保留新生成的数据，不会清空已有项目。
+
+## M2：配音与对象存储
+
+M2 在 M1 的分镜表上为每个镜头生成配音，音频上传到 MinIO，数据库只存 URL。**不含生图、视频合成、
+FFmpeg 运镜、字幕烧录。** 默认只提供离线 `mock` 配音适配器（确定性的提示音，不是人声，不联网、
+不花钱），用来验证整条流程。真实 TTS 厂商适配器尚未接入。
+
+```bash
+# 1. 给项目角色分配音色（已有音色不会被改，可用 voices 手动指定）
+curl -X POST http://localhost:8000/voice/assign \
+  -H 'content-type: application/json' \
+  -d '{"project_id":"<PROJECT_ID>"}'
+
+# 2. 提交整集配音。成功返回 HTTP 202 和 task_id
+curl -X POST http://localhost:8000/voice/synthesize \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 3. 用上一步的 task_id 查询状态，完成后读取 result
+curl 'http://localhost:8000/voice/tasks/<TASK_ID>'
+
+# 核对分镜中的 audio_url、duration_sec、status
+curl http://localhost:8000/episodes/<EPISODE_ID>/shots
+```
+
+规则：
+
+- 每个镜头一个 WAV：先旁白，再按顺序的对白，句间留 0.25 秒静音；没有台词和旁白的镜头不生成音频。
+- `shots.duration_sec` = 配音时长 + 0.5 秒尾部余量，不低于 2 秒；无声镜头固定 4 秒。
+- 对象键 `projects/<项目>/episodes/<集号>/audio/shot_<镜号>.wav`，数据库存 `s3://<桶>/<键>`；
+  重跑使用同一个对象键，但会重新合成并记账。每个有声镜头在 `assets` 表记一条 `shot_audio`，`meta_json`
+  含每句的起止时间，供后续字幕使用。
+- 每次 TTS 调用写 `llm_calls`（`purpose=tts`，`prompt_tokens`=字数）。单句最多尝试 3 次；
+  某个镜头失败会增加重试计数，保留已有音频和制作状态，其余镜头继续，任务结果列出 `failed_shots`。
+- 镜头状态只会从 `pending`/`failed` 变为 `audio_done`，不会回退已经更靠后的状态。
+- 桶不存在时第一次上传会自动创建（M0 不建桶）。`TTS_PROVIDER` 默认 `mock`。
+
+任务状态为 `queued`、`running`、`completed`、`partial_failed` 或 `failed`。同一集已有活跃任务时，
+重复提交会返回同一个 `task_id`。服务异常退出后，等待中的任务仍会执行，已中断的任务会标记失败，
+可手动重提。
+
+迁移 `0004_voice_tasks.sql` 创建任务表。M2 沿用已有依赖、镜头音频字段和资产表，
+通过 SigV4 和 httpx 上传到 MinIO。启动 Compose 后可运行 `make smoke-m2`，
+验证 HTTP 异步流程、数据库写入及从 MinIO 实际读回 WAV。该命令使用离线文本和 mock 配音，
+会在本地数据库及 MinIO 保留本次验收产物。
 
 ## 在 GitHub 上使用
 
@@ -232,9 +277,11 @@ services/drama-api/
     models/tables.py          SQLAlchemy Core 表定义
     models/script.py          pydantic 请求/响应契约
     providers/llm/            LLMProvider 接口、DeepSeek 适配器、回放适配器、价格表
+    providers/tts/            TTSProvider 接口、mock 适配器、WAV 拼接（M2）
+    providers/storage/        ObjectStorage 接口、MinIO(S3) 适配器、SigV4 签名（M2）
     prompts/                  大纲/剧本/分镜提示词模板
     services/                 提示词渲染、schema 提示、剧本与分镜服务
-    routers/                  health / script / storyboard
+    routers/                  health / script / storyboard / voice
   tests/                      单元测试、DeepSeek 录制的响应和真实数据库验收
 services/minio/Dockerfile     从固定版本官方源码构建 MinIO
 Makefile                      up / down / test / lint / fixtures / smoke
