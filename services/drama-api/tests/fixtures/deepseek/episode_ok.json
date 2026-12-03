@@ -1,0 +1,28 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"episode_no\": 1, \"scenes\": [{\"scene_no\": 1, \"location\": \"酒店洗手间\", \"time_of_day\": \"夜\", \"summary\": \"林晚在镜前确认自己重生，隔着门听见周砚与苏晴的密谋，掏出手机录音。\", \"beats\": [{\"type\": \"action\", \"speaker\": null, \"text\": \"镜面雾气散开，林晚抬头，看见一张年轻了十年的脸\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"林晚\", \"text\": \"这双手，还是我的。\", \"emotion\": \"不可置信\"}, {\"type\": \"action\", \"speaker\": null, \"text\": \"门外传来高跟鞋与皮鞋交错的脚步声，压低的说话声贴着门缝钻进来\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"苏晴\", \"text\": \"她签完字就送她去机场。\", \"emotion\": \"轻描淡写\"}, {\"type\": \"dialogue\", \"speaker\": \"周砚\", \"text\": \"路上别出事。\", \"emotion\": \"低笑\"}, {\"type\": \"action\", \"speaker\": null, \"text\": \"林晚的手指在手机屏幕上停住，按下录音键\", \"emotion\": null}]}, {\"scene_no\": 2, \"location\": \"宴会厅主桌旁\", \"time_of_day\": \"夜\", \"summary\": \"林晚回到宴会厅，在敬酒环节当众播放录音，全场哗然。\", \"beats\": [{\"type\": \"action\", \"speaker\": null, \"text\": \"水晶灯下酒杯相碰，林晚端着杯子穿过人群\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"林晚父亲\", \"text\": \"小晚，来给周叔叔敬酒。\", \"emotion\": \"欣慰\"}, {\"type\": \"dialogue\", \"speaker\": \"林晚\", \"text\": \"爸，先放段录音。\", \"emotion\": \"平静\"}, {\"type\": \"action\", \"speaker\": null, \"text\": \"手机举高，苏晴与周砚的声音从音箱里炸开，宾客瞬间安静\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"苏晴\", \"text\": \"这是合成的！\", \"emotion\": \"惊惶\"}, {\"type\": \"dialogue\", \"speaker\": \"周砚\", \"text\": \"她最近精神不太好。\", \"emotion\": \"强撑镇定\"}]}, {\"scene_no\": 3, \"location\": \"宴会厅门外雨廊\", \"time_of_day\": \"夜\", \"summary\": \"林晚当众撕毁婚约，周砚追出来反被一句话堵住。\", \"beats\": [{\"type\": \"action\", \"speaker\": null, \"text\": \"雨线斜织，林晚把婚约书撕成两半，纸屑落在积水里\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"林晚\", \"text\": \"婚约作废，账我会慢慢算。\", \"emotion\": \"冷淡\"}, {\"type\": \"dialogue\", \"speaker\": \"周砚\", \"text\": \"你玩得起吗？\", \"emotion\": \"咬牙\"}, {\"type\": \"dialogue\", \"speaker\": \"林晚\", \"text\": \"上一次我没玩。\", \"emotion\": \"讥讽\"}]}, {\"scene_no\": 4, \"location\": \"酒店车道\", \"time_of_day\": \"夜\", \"summary\": \"雨里，沈墨撑伞递来名片，说有人要买下林家的全部债务。\", \"beats\": [{\"type\": \"action\", \"speaker\": null, \"text\": \"黑色轿车停在台阶下，车灯把雨照成一片白\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"沈墨\", \"text\": \"林小姐，有人想买你家的债。\", \"emotion\": \"平静\"}, {\"type\": \"dialogue\", \"speaker\": \"林晚\", \"text\": \"利息怎么算？\", \"emotion\": \"警惕\"}, {\"type\": \"action\", \"speaker\": null, \"text\": \"沈墨把名片递过来，伞沿的水滴落在名片上，背面有一行手写日期\", \"emotion\": null}, {\"type\": \"dialogue\", \"speaker\": \"沈墨\", \"text\": \"先看清日期。\", \"emotion\": \"意味深长\"}]}]}"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2600,
+    "completion_tokens": 1500,
+    "total_tokens": 4100,
+    "prompt_cache_hit_tokens": 400,
+    "prompt_cache_miss_tokens": 2200,
+    "prompt_tokens_details": {
+      "cached_tokens": 400
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

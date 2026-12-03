@@ -1,0 +1,28 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"drama_title\": \"重生后我踹了渣男\", \"logline\": \"被未婚夫与闺蜜联手害死的她重生回订婚宴当晚，这一次她先一步掀了桌子。\", \"characters\": [{\"name\": \"林晚\", \"role\": \"女主·重生复仇者\", \"appearance_prompt\": \"26 岁女性，鹅蛋脸，黑色长直发及腰，身形纤细，常穿米白色真丝衬衫，左眼角有一颗泪痣\", \"personality\": \"表面温顺退让，开口前先看三秒，反击时一句话封死对方退路\"}, {\"name\": \"周砚\", \"role\": \"男主·破产继承人\", \"appearance_prompt\": \"29 岁男性，三七分背头，浅褐色风衣，身形高瘦，右手虎口有一道旧疤\", \"personality\": \"说话慢半拍，习惯用玩笑藏住算计，认定的事绝不回头\"}, {\"name\": \"苏晴\", \"role\": \"反派·假闺蜜\", \"appearance_prompt\": \"25 岁女性，栗色大波浪，妆容精致，常戴细金链，笑起来露一颗虎牙\", \"personality\": \"擅长示弱博同情，翻脸时秒变冷硬，最怕被人当众揭穿\"}, {\"name\": \"沈墨\", \"role\": \"男二·幕后资本\", \"appearance_prompt\": \"34 岁男性，寸头，深灰高定西装，金丝边眼镜，指节修长常年戴一枚素圈戒指\", \"personality\": \"话极少，永远先算清代价再开口，情绪只在极小的动作里露出来\"}], \"episodes\": [{\"episode_no\": 1, \"title\": \"第1集 醒来\", \"summary\": \"林晚在订婚宴的洗手间里重新睁开眼，镜子里是十年前的自己，门外传来周砚与苏晴密谋侵吞她家产的声音，她掏出手机按下录音键。\", \"end_hook\": \"录音结束，门外忽然安静了\"}, {\"episode_no\": 2, \"title\": \"第2集 掀桌\", \"summary\": \"林晚回到宴会厅，在双方父母敬酒时播放录音，全场哗然，周砚当众否认并反咬她精神失常，苏晴哭着替自己辩解，林晚拿出第二份证据。\", \"end_hook\": \"她亮出的第二份证据，签名是父亲的\"}, {\"episode_no\": 3, \"title\": \"第3集 反手\", \"summary\": \"林晚当众撕毁婚约，周家股票应声下跌，苏晴被家族除名。宴会厅外下着雨，沈墨递给她一张名片，说有人愿意买下她父亲留下的全部债务。\", \"end_hook\": \"名片背面写着她父亲的死期\"}]}"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 2400,
+    "completion_tokens": 1200,
+    "total_tokens": 3600,
+    "prompt_cache_hit_tokens": 400,
+    "prompt_cache_miss_tokens": 2000,
+    "prompt_tokens_details": {
+      "cached_tokens": 400
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

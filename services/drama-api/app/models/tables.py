@@ -1,0 +1,194 @@
+"""SQLAlchemy Core table objects for the drama database.
+
+`db/schema.sql` plus `db/migrations/*.sql` stay the source of truth for the
+PostgreSQL layout.  These mirrored ``Table`` objects give the application one
+query API, and let the unit-test suite build a throwaway SQLite database on a
+machine without Docker.  ``tests/test_schema_parity.py`` keeps the two in sync.
+
+Types are chosen so that a single definition works on both backends:
+``JSON`` is promoted to ``JSONB`` under PostgreSQL and ``Uuid`` becomes a
+native UUID column there.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    Numeric,
+    Table,
+    Text,
+    Uuid,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+
+metadata = MetaData()
+
+#: JSONB on PostgreSQL, TEXT-backed JSON on SQLite.
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+#: NUMERIC on PostgreSQL; SQLite has no exact numeric type, so tests use REAL.
+MoneyType = Numeric(14, 6).with_variant(Float(), "sqlite")
+DurationType = Numeric(10, 3).with_variant(Float(), "sqlite")
+
+
+def utcnow() -> datetime:
+    """Return a timezone-aware UTC timestamp for column defaults."""
+    return datetime.now(UTC)
+
+
+projects = Table(
+    "projects",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("title", Text, nullable=False),
+    Column("genre", Text),
+    Column("style_notes", Text),
+    Column("premise", Text),
+    Column("episode_count", Integer),
+    Column("logline", Text),
+    Column("status", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+characters = Table(
+    "characters",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("name", Text, nullable=False),
+    Column("role", Text),
+    Column("personality", Text),
+    Column("appearance_prompt", Text),
+    Column("ref_image_url", Text),
+    Column("voice_id", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_characters_project", "project_id"),
+)
+
+episodes = Table(
+    "episodes",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("episode_no", Integer, nullable=False),
+    Column("title", Text),
+    Column("summary", Text),
+    Column("end_hook", Text),
+    Column("script_json", JsonType),
+    Column("status", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_episodes_status", "status"),
+    Index("uq_episodes_project_no", "project_id", "episode_no", unique=True),
+)
+
+shots = Table(
+    "shots",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "episode_id",
+        Uuid(as_uuid=True),
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("shot_no", Integer, nullable=False),
+    Column("scene", Text),
+    Column("shot_size", Text),
+    Column("camera_move", Text),
+    Column("visual_prompt", Text),
+    Column("dialogue_json", JsonType),
+    Column("narration", Text),
+    Column("importance", Text, nullable=False),
+    Column("render_mode", Text, nullable=False),
+    Column("motion_preset", Text),
+    Column("duration_sec", DurationType),
+    Column("image_url", Text),
+    Column("video_url", Text),
+    Column("audio_url", Text),
+    Column("status", Text, nullable=False),
+    Column("retry_count", Integer, nullable=False),
+    Column("cost", MoneyType),
+    Column("upgrade_reason", Text),
+    Column("tags", JsonType),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_shots_episode_status", "episode_id", "status"),
+    Index("ix_shots_importance", "importance"),
+    Index("uq_shots_episode_no", "episode_id", "shot_no", unique=True),
+)
+
+assets = Table(
+    "assets",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("kind", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("meta_json", JsonType, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_assets_project_kind", "project_id", "kind"),
+)
+
+llm_calls = Table(
+    "llm_calls",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("provider", Text, nullable=False),
+    Column("model", Text, nullable=False),
+    Column("purpose", Text, nullable=False),
+    Column("prompt_tokens", Integer, nullable=False),
+    Column("completion_tokens", Integer, nullable=False),
+    Column("cost_estimate", MoneyType, nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("ok", Boolean, nullable=False),
+    Column("error", Text),
+    Column("prompt_sha", Text),
+    Column("episode_id", Uuid(as_uuid=True), ForeignKey("episodes.id", ondelete="SET NULL")),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("ix_llm_calls_created_at", "created_at"),
+    Index("ix_llm_calls_provider_model", "provider", "model"),
+    Index("ix_llm_calls_episode", "episode_id"),
+)
+
+schema_migrations = Table(
+    "schema_migrations",
+    metadata,
+    Column("version", Text, primary_key=True),
+    Column("applied_at", DateTime(timezone=True), nullable=False),
+)
+
+
+def row_to_dict(row: Any) -> dict[str, Any]:
+    """Convert a SQLAlchemy Row into a plain dict."""
+    return dict(row._mapping)

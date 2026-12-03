@@ -89,3 +89,176 @@ API 重启后初始化和健康检查。验收后仅补充文档记录，不改�
 
 默认假设：这是本地开发/私有 Codespaces 的单机环境。GitHub Actions 是临时验收环境，
 不承担长期托管；公开服务器的域名、TLS、用户认证、凭据轮换和备份策略另行部署。
+
+---
+
+# M1：剧本与分镜
+
+## 范围
+
+新增三个文本接口，把「一句设定」变成可渲染的分镜表：`POST /script/outline`（剧名、梗概、
+角色、分集大纲）、`POST /script/episode`（单集剧本）、`POST /storyboard/split`（镜头表）。
+另外提供 `GET /projects/{id}` 与 `GET /episodes/{id}/shots` 用于核对产物。
+
+本里程碑不含生图、配音、视频合成、FFmpeg 运镜、对象存储上传、异步任务队列、预算硬拦截。
+`render_mode` 只是给下游的**建议值**，M1 不产出任何媒体文件。
+
+## DeepSeek 接入确认（2026-12-03 核对官方文档）
+
+写适配器前先查了 `api-docs.deepseek.com`，以下事实写进代码而不是凭记忆：
+
+| 项 | 确认结果 |
+| --- | --- |
+| Base URL | `https://api.deepseek.com`（OpenAI 兼容；聊天补全路径 `/chat/completions`） |
+| 当前模型名 | `deepseek-flash`（对应 DeepSeek-V4.1-Flash-1017）、`deepseek-v4-pro`（DeepSeek-V4-Pro-0813） |
+| 上下文 / 输出 | 1M 上下文，单次输出上限 384K |
+| JSON 输出 | 请求体 `response_format: {"type": "json_object"}`；system 或 user 提示里必须出现 “json” 字样并给出结构示例；需同时设足 `max_tokens`，否则被截断后不是合法 JSON |
+| JSON 失败兜底 | 若输出无法解析为 JSON，接口会把非 JSON 内容替换成空格（U+0020），`content` 可能只有空白、`finish_reason` 仍是 `stop`；因此空内容必须当失败重试，不能当成功 |
+| usage 字段 | `prompt_tokens`、`completion_tokens`、`total_tokens`、`prompt_cache_hit_tokens`、`prompt_cache_miss_tokens`、`prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens` |
+| 计费 | prompt 实际花费 = 命中缓存的部分 × 命中价 + 未命中部分 × 未命中价；旧模型名（如 `deepseek-v4-flash`）仍可用并自动按 flash 计价 |
+
+价格（元 / 百万 token，格式为「空闲 / 高峰」）：
+
+| 模型 | 缓存命中 | 缓存未命中 | 输出 |
+| --- | --- | --- | --- |
+| `deepseek-flash` | 0.02 / 0.04 | 1.00 / 2.00 | 4.00 / 8.00 |
+| `deepseek-v4-pro` | 0.15 / 0.30 | 4.50 / 9.00 | 13.50 / 27.00 |
+
+高峰时段为北京时间周一至周五 09:00–12:00 与 14:00–18:00，其余（含周末、法定节假日）为空闲价。
+
+对应实现：`app/providers/llm/pricing.py` 保存价格表、模型别名、高峰判定与成本估算；
+`app/providers/llm/deepseek.py` 负责请求构造、状态码分类和 usage 解析。
+
+## 架构
+
+```
+services/drama-api/app/
+├── providers/llm/
+│   ├── base.py      LLMProvider 抽象：重试、JSON 提取、pydantic 校验、调用记账
+│   ├── deepseek.py  DeepSeek 适配器（OpenAI 兼容）
+│   ├── fixture.py   离线回放适配器，测试与 smoke 用
+│   └── pricing.py   价格表、模型别名、峰谷判定、CNY→USD
+├── prompts/         _system / outline / episode / storyboard 四个模板
+├── services/        prompts 渲染、schema 提示、剧本服务、分镜服务
+├── models/          tables.py（SQLAlchemy Core）+ script.py（pydantic 契约）
+├── rules.py         内容规则：镜头数、high 占比、降级、长度提示
+└── routers/         script.py、storyboard.py
+```
+
+`LLMProvider.chat_json(prompt, schema, ...)` 是唯一的 LLM 出入口：它负责发请求、抽取 JSON、
+用 pydantic 校验、跑额外的业务校验器，并把每次尝试（含失败）写进 `llm_calls`。
+换厂商只需要再写一个 `_complete()`。
+
+提示词全部是文件（`app/prompts/*.md`），用 `{{KEY}}` / `{{KEY|json}}` 占位；JSON 结构片段由
+`app/services/schema_hint.py` 从 pydantic 模型反射生成，避免提示词和代码各写一份而漂移。
+
+## 数据模型变更
+
+`db/migrations/0002_m1_script.sql`，全部 `ADD COLUMN IF NOT EXISTS`，向后兼容：
+
+- `projects`：`premise`、`episode_count`（>0）、`logline`
+- `characters`：`role`、`personality`
+- `episodes`：`end_hook`
+- `shots`：`tags` JSONB
+- `llm_calls`：`attempt`、`ok`、`error`、`prompt_sha`、`episode_id`（→ episodes，SET NULL）
+- 新增索引：`ix_shots_importance`、`ix_llm_calls_episode`
+
+`app/database.py` 启动时先跑 `schema.sql`，再按文件名顺序执行 `db/migrations/*.sql`，
+用 `schema_migrations` 表记录已应用版本，全程持有 advisory lock。
+
+代码侧用 SQLAlchemy Core `Table` 描述同一批表；测试用 SQLite 内存库 `metadata.create_all()`，
+`tests/test_schema_parity.py` 逐表比对 SQL 与模型列名，防止两边漂移。
+
+## HTTP 契约
+
+统一错误格式沿用 M0：`{"error": {"code": "...", "message": "..."}}`。
+
+| 接口 | 入参 | 输出 |
+| --- | --- | --- |
+| `POST /script/outline` | `title?`、`genre`、`premise`、`episode_count`、`style_notes?` | `project_id`、`drama_title`、`logline`、`characters[]`、`episodes[]`、`usage`、`attempts`、`warnings` |
+| `POST /script/episode` | `episode_id` | `episode_id`、`episode_no`、`scenes[]`、`usage`、`attempts`、`warnings` |
+| `POST /storyboard/split` | `episode_id` | `episode_id`、`shots[]`、`stats`、`usage`、`attempts`、`warnings` |
+
+错误码：`VALIDATION_ERROR`（422）、`NOT_FOUND`（404）、`INVALID_REQUEST`（400，例如还没有剧本
+就拆分镜）、`LLM_EXHAUSTED`（502，重试用尽）、`INTERNAL_ERROR`（500）。
+
+`usage` 结构：`model`、`prompt_tokens`、`completion_tokens`、`total_tokens`、`cache_hit_tokens`、
+`cache_miss_tokens`、`cost_cny`、`cost_usd`、`calls`。
+`stats` 结构：`shot_count`、`high_count`、`high_ratio`、`downgraded_shots`、
+`render_modes`、`motion_presets`。
+
+## 内容规则
+
+| 规则 | 落点 |
+| --- | --- |
+| 竖屏 9:16，每集 60–90 秒 | `prompts/storyboard.md` 固定说明 |
+| 每集 12–18 个镜头 | `rules.SHOT_MIN/SHOT_MAX`，超量截断重排，不足触发重试 |
+| 开头 3 秒内出钩子 | outline/episode 模板要求前 1–2 个 beat 落钩子 |
+| 结尾留悬念 | `episodes.end_hook`，剧本最后一个 beat 回扣 |
+| 对白短、口语化，单句 ≤20 字 | 模板硬要求；`rules.dialogue_length_warnings` 记 warning |
+| visual_prompt 只写画面 | 模板禁止重复外貌、禁止出现文字、人物不贴边并留 15% 空间 |
+| 外貌由 characters 表注入 | `prompts.characters_block(characters, with_appearance=False)` 有意不给外貌 |
+| importance=high 才是重点镜头 | 仅高潮/情绪特写/打斗/冲击 |
+| high ≤ 20% | `rules.high_limit()`；超限自动降级并写 `upgrade_reason` |
+| 其余默认 `still_motion` | `rules.finalize_shots()` 强制 |
+| motion_preset 八选一 | `push_in/pull_out/pan_left/pan_right/tilt_up/tilt_down/shake/static` |
+| 内容合规 | 模板禁止真实人物、血腥暴力细节、色情内容 |
+
+`finalize_shots()` 的顺序固定为：排序 → 超量截断 → 重排 `shot_no` → high 超限降级 →
+非 high 强制 `still_motion` → tags 去重截断。降级和截断都会同时写 `warnings` 与
+`shots.upgrade_reason`，便于回溯模型原始输出。
+
+## 重试与失败语义
+
+`chat_json` 最多尝试 `1 + max_retries` 次（默认 3 次）。每次失败都把原因（JSON 解析错误、
+pydantic 字段错误、业务规则不满足）写进下一轮 prompt 的 `## 上一次输出不合法` 段落，
+而不是原样重发。
+
+- 网络错误、429、5xx：可重试，指数退避 `min(0.4 * 2^(n-1), 3.0)` 秒。
+- 400/401/402/403/404/422：不可重试，立即抛 `LLMExhaustedError`。
+- 空 `content`（DeepSeek 把非法 JSON 抹成空格）：按响应错误重试。
+- 全部失败：路由层返回 502 `LLM_EXHAUSTED`，并带上 `attempts` 与最后一次错误摘要。
+
+## 费用
+
+`llm_calls.cost_estimate` 按 M0 约定存**美元**（`NUMERIC(14,6)`）。估算链路是：
+拆分 usage 的命中/未命中 token → 按峰谷价格算 CNY → 除以 `USD_CNY_RATE`（默认 7.2）写库。
+同一条记录还保存 `prompt_sha`、`attempt`、`ok`、`error`，便于按 prompt 去重和排查重试成本。
+
+参考量级（离线 fixture，3 次调用）：prompt 8,000 token、completion 5,300 token，
+约 ¥0.056（≈ $0.0078）。真实峰值价格随提示词长度线性增长。
+
+## 测试
+
+- `tests/test_llm_core.py`：JSON 提取、重试计数、非法 JSON→重试成功、重试耗尽、schema 错误重试、
+  401 不重试、`llm_calls` 记账字段。
+- `tests/test_deepseek.py`：`httpx.MockTransport` 断言请求体（URL、Bearer、`response_format`、
+  `stream`）、状态码分类、空 content、usage 解析与成本换算。
+- `tests/test_pricing.py`：模型别名归一、峰谷边界、混合 token 成本。
+- `tests/test_outline.py` / `test_episode.py` / `test_storyboard.py`：落库、幂等、重试、降级、
+  截断、字段合法性、视觉提示词不含外貌片段。
+- `tests/test_rules.py`：镜头数上限、high 上限、降级原因、tags 清洗、枚举归一化。
+- `tests/test_prompts.py` / `test_schema_parity.py`：模板占位符齐全、SQL 与模型列名一致。
+- `tests/test_api.py`：三个接口的端到端链路与错误码。
+
+`scripts/smoke_m1.py` 默认回放 `tests/fixtures/deepseek/*.json`，不联网；
+`RUN_LIVE=1` 且设置 `DEEPSEEK_API_KEY` 时才真实调用，并打印 token 总量与费用估算。
+
+## 假设与已知限制
+
+1. 三个接口是同步的：单次调用通常 10–60 秒，未采用 M0 约定的 `task_id` 异步模型。
+   等 M3 接入生图、单集耗时分秒级上升时再统一改成异步任务表。
+2. 费用只记账不拦截。`BUDGET_LIMIT_USD` 目前未参与判断。
+3. 提示词是中文的，模型输出也用中文；多语言短剧不在本里程碑。
+4. SQLite 只用于测试与本地 smoke；生产路径仍要求 Postgres（JSONB、`gen_random_uuid()`、
+   advisory lock 都依赖它）。
+5. `shots.tags`、`dialogue_json` 的结构由 pydantic 定义，SQL 层不做结构校验。
+
+## 验收
+
+1. `make test` 全绿（本地等价命令：`python -m pytest`）。
+2. `make lint` 通过（`ruff check .` + `ruff format --check .`）。
+3. `python scripts/smoke_m1.py` 后库里应有：1 个 project、≥3 个 characters、3 个 episodes、
+   第 1 集 12–18 条 shots，high 占比 ≤ 20%，`llm_calls` ≥ 3 条。
+4. smoke 会打印本次 token 总量与费用估算（CNY 与 USD）。
+

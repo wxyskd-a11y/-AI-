@@ -1,10 +1,11 @@
 [project]
 name = "drama-api"
 version = "0.1.0"
-description = "M0 infrastructure only"
+description = "Drama pipeline API: script and storyboard generation"
 requires-python = ">=3.11,<3.12"
 dependencies = [
   "fastapi==0.165.0",
+  "httpx==0.28.1",
   "uvicorn==0.55.0",
   "psycopg[binary]==3.3.9",
   "pydantic-settings==2.16.3",
@@ -12,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==8.3.4", "httpx==0.28.1", "ruff==0.9.1"]
+dev = ["pytest==8.3.4", "ruff==0.9.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

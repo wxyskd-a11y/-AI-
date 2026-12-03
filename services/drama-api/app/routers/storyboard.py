@@ -1,0 +1,165 @@
+"""Storyboard endpoint plus read-only project / episode views."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
+
+from app.models.http import ErrorResponse
+from app.models.script import (
+    EpisodeIdRequest,
+    Shot,
+    StoryboardResponse,
+    StoryboardStats,
+)
+from app.providers.llm.base import LLMExhaustedError
+from app.services import script_service, storyboard_service
+from app.services.script_service import NotFound
+
+router = APIRouter(tags=["storyboard"])
+
+
+def _engine(request: Request):
+    return request.app.state.engine
+
+
+def _provider(request: Request):
+    return request.app.state.provider
+
+
+@router.post(
+    "/storyboard/split",
+    response_model=StoryboardResponse,
+    summary="把一集剧本拆成分镜表",
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+    },
+)
+def split_storyboard(payload: EpisodeIdRequest, request: Request) -> StoryboardResponse:
+    try:
+        outcome = storyboard_service.split_storyboard(
+            _engine(request), _provider(request), payload.episode_id
+        )
+    except NotFound as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)}
+        ) from exc
+    except LLMExhaustedError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "LLM_EXHAUSTED",
+                "message": f"分镜生成失败（重试 {exc.attempts} 次）：{exc.last_error}",
+            },
+        ) from exc
+
+    return StoryboardResponse(
+        episode_id=outcome.episode_id,
+        shots=outcome.shots,
+        stats=StoryboardStats(**outcome.stats),
+        usage=outcome.usage,
+        attempts=outcome.attempts,
+        warnings=outcome.warnings,
+    )
+
+
+@router.get(
+    "/projects/{project_id}",
+    summary="查看项目及其角色、分集状态",
+    responses={404: {"model": ErrorResponse}},
+)
+def read_project(project_id: UUID, request: Request) -> dict:
+    engine = _engine(request)
+    project = script_service.get_project(engine, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "项目不存在"})
+    cast = script_service.get_characters(engine, project_id)
+    with engine.connect() as connection:
+        from sqlalchemy import select
+
+        from app.models.tables import episodes as episodes_table
+
+        episode_rows = (
+            connection.execute(
+                select(episodes_table)
+                .where(episodes_table.c.project_id == project_id)
+                .order_by(episodes_table.c.episode_no)
+            )
+            .mappings()
+            .all()
+        )
+    return {
+        "project": {
+            "id": str(project["id"]),
+            "title": project["title"],
+            "genre": project["genre"],
+            "logline": project["logline"],
+            "episode_count": project["episode_count"],
+            "status": project["status"],
+        },
+        "characters": [
+            {
+                "id": str(row["id"]),
+                "name": row["name"],
+                "role": row["role"],
+                "personality": row["personality"],
+                "appearance_prompt": row["appearance_prompt"],
+            }
+            for row in cast
+        ],
+        "episodes": [
+            {
+                "id": str(row["id"]),
+                "episode_no": row["episode_no"],
+                "title": row["title"],
+                "summary": row["summary"],
+                "end_hook": row["end_hook"],
+                "status": row["status"],
+                "has_script": bool(row["script_json"]),
+            }
+            for row in episode_rows
+        ],
+    }
+
+
+@router.get(
+    "/episodes/{episode_id}/shots",
+    summary="查看一集已落库的分镜",
+    responses={404: {"model": ErrorResponse}},
+)
+def read_episode_shots(episode_id: UUID, request: Request) -> dict:
+    engine = _engine(request)
+    episode = script_service.get_episode(engine, episode_id)
+    if episode is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "剧集不存在"})
+    rows = storyboard_service.list_shots(engine, episode_id)
+    payload = []
+    for row in rows:
+        shot = Shot(
+            shot_no=row["shot_no"],
+            scene=row["scene"] or "",
+            shot_size=row["shot_size"] or "medium",
+            camera_move=row["camera_move"] or "固定",
+            visual_prompt=row["visual_prompt"] or "",
+            dialogue=row["dialogue_json"] or [],
+            narration=row["narration"] or "",
+            importance=row["importance"],
+            render_mode=row["render_mode"],
+            motion_preset=row["motion_preset"] or "static",
+            tags=row["tags"] or [],
+            upgrade_reason=row["upgrade_reason"],
+        )
+        payload.append(shot.model_dump(mode="json"))
+    return {
+        "episode_id": str(episode_id),
+        "episode_no": episode["episode_no"],
+        "shot_count": len(payload),
+        "shots": payload,
+    }

@@ -1,7 +1,8 @@
-# AI 短剧 · M0 基础设施骨架
+# AI 短剧 · M1 剧本与分镜
 
-本阶段只有服务编排、数据库结构、配置校验、统一错误响应和健康检查。
-没有剧本生成、生图、语音、渲染、模型调用、预算扣费或 n8n 业务工作流。
+M1 在 M0 的基础设施之上接入 DeepSeek，把「一句设定」变成可直接渲染的分镜表：
+剧名与分集大纲、单集剧本（场景 + 对白 + 动作）、镜头表（景别、运镜、画面提示词、对白、重要性）。
+生图、配音、视频合成与 FFmpeg 运镜不在本阶段。
 
 ## 快速启动
 
@@ -18,8 +19,59 @@ make up
 `docker compose up --build --detach --wait --wait-timeout 300`。
 
 示例里的密码与 n8n 加密串都是公开的本地占位值，不是真实密钥。
-DeepSeek / Gemini key 在 M0 可留空，不影响启动。公开部署前自行替换占位值；
-真实值只放 `.env` 或部署环境的秘密变量中。修改数据库密码不会自动修改已有数据卷中的账号密码。
+`DEEPSEEK_API_KEY` 不填服务仍能启动，只有 `/script/*` 与 `/storyboard/*` 会返回 502。
+公开部署前自行替换占位值；真实值只放 `.env` 或部署环境的秘密变量中。
+修改数据库密码不会自动修改已有数据卷中的账号密码。
+
+## M1：剧本与分镜
+
+三个接口按「大纲 → 剧本 → 分镜」顺序调用，每一步都落库，可单独重跑（重跑覆盖旧结果）。
+
+```sh
+# 1. 大纲：剧名、梗概、角色、分集
+curl -X POST http://localhost:8000/script/outline \
+  -H 'content-type: application/json' \
+  -d '{"genre":"重生逆袭","premise":"被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚","episode_count":3}'
+
+# 2. 单集剧本（episode_id 来自上一步返回的 episodes[].episode_id）
+curl -X POST http://localhost:8000/script/episode \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 3. 拆分镜
+curl -X POST http://localhost:8000/storyboard/split \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 核对产物
+curl http://localhost:8000/projects/<PROJECT_ID>
+curl http://localhost:8000/episodes/<EPISODE_ID>/shots
+```
+
+规则由服务端强制执行，不依赖模型自觉：每集 12–18 个镜头（超量截断并重排镜号）、
+`importance=high` 不超过本集 20%（超限自动降为 `mid` 并写 `upgrade_reason`）、
+非 high 镜头一律 `still_motion`、`motion_preset` 只能取
+`push_in` / `pull_out` / `pan_left` / `pan_right` / `tilt_up` / `tilt_down` / `shake` / `static`。
+模型输出必须是合法 JSON 且通过 pydantic 校验，否则带着错误原因重试，3 次尝试仍失败返回 502。
+
+提示词是文件（`services/drama-api/app/prompts/*.md`），改文风改内容只改这些文件；
+其中的 JSON 结构片段由 pydantic 模型反射生成，字段增删不会和代码脱节。
+
+### smoke 脚本
+
+```sh
+# 离线：回放 tests/fixtures/deepseek 里录好的响应，不联网、不花钱
+python scripts/smoke_m1.py --genre 重生逆袭
+
+# 真实调用（会产生费用）
+RUN_LIVE=1 DEEPSEEK_API_KEY=sk-... python scripts/smoke_m1.py --genre 重生逆袭
+
+# 在容器里跑，直接写 Postgres
+make smoke        # 或 make smoke-live
+```
+
+脚本依次生成 3 集大纲、第 1 集剧本和分镜，最后打印 token 总量与 CNY/USD 费用估算，
+并断言库里确实有 1 个项目、≥3 个角色、3 集、第 1 集 12–18 条镜头、high ≤ 20%、≥3 条调用记录。
 
 ## 在 GitHub 上使用
 
@@ -86,7 +138,8 @@ docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 docker compose run --rm drama-api python -m app.database
 ```
 
-这是 M0 初始建表器，**不是后续结构变更迁移引擎**；后续改表应引入版本化迁移。
+这是初始建表器；结构变更走 `db/migrations/*.sql`（启动时按文件名顺序应用，
+用 `schema_migrations` 表记录版本，全程持有 advisory lock）。
 数据库、MinIO、n8n 分别持久化到 `postgres_data`、`minio_data`、`n8n_data` 命名卷。
 `make down` 保留这些卷。只有主动执行 `docker compose down --volumes` 才会删除数据。
 n8n 的 `N8N_ENCRYPTION_KEY` 需固定保存并随数据库一起备份。
@@ -96,13 +149,15 @@ n8n 的 `N8N_ENCRYPTION_KEY` 需固定保存并随数据库一起备份。
 ```sh
 make test
 make lint
+make smoke          # M1 全链路回放（写 Postgres，不联网）
 # 启动后，另行运行真实数据库验收（测试数据会回滚）：
 docker compose exec -T drama-api python -m pytest tests/integration_schema.py
 ```
 
-`make test` 使用模拟数据库测试健康检查、数据库故障和必填配置缺失，独立于运行中的服务。
-GitHub CI 额外连接真实 PostgreSQL 检查建表、重复初始化、外键、唯一约束、枚举和更新时间触发器。
-`make lint` 执行 Ruff 规则与格式检查。测试工具包含在 M0 镜像中。
+`make test` 覆盖健康检查、配置失败路径，以及 M1 的 provider 重试、JSON 校验、内容规则、
+三个接口的端到端链路；LLM 调用一律回放 `tests/fixtures/deepseek` 里录制的响应，不联网。
+GitHub CI 额外连接真实 PostgreSQL 检查建表、迁移、重复初始化、外键、唯一约束、枚举和更新时间触发器。
+`make lint` 执行 Ruff 规则与格式检查。测试工具包含在镜像中。
 
 2026-12-03 验收记录：代码提交 `a846a74` 的
 [GitHub Actions 验收](https://github.com/wxyskd-a11y/-AI-/actions/runs/46997559355)
@@ -119,7 +174,8 @@ uv run ruff format --check .
 ```
 
 Python 依赖由 `uv.lock` 锁定；镜像使用从锁文件导出的 `requirements.txt`，
-更新依赖后应同步运行 `uv export --frozen --extra dev --no-emit-project --no-hashes --output-file requirements.txt`。
+更新依赖后应同步运行 `uv lock` 与
+`uv export --frozen --extra dev --no-emit-project --no-hashes --output-file requirements.txt`。
 
 ## 目录
 
@@ -127,9 +183,11 @@ Python 依赖由 `uv.lock` 锁定；镜像使用从锁文件导出的 `requireme
 .github/workflows/ci.yml       GitHub 自动验收
 .env.example                  带说明的配置模板
 AGENTS.md                     项目约定和工作方式
-docs/spec.md                  M0 范围、接口、数据约束和验收说明
+docs/spec.md                  各里程碑范围、接口、数据约束和验收说明
 docker-compose.yml            四个服务、网络、持久化及健康检查
 db/schema.sql                 M0 表、索引、约束、更新时间触发器
+db/migrations/                版本化迁移，启动时按文件名顺序执行
+scripts/smoke_m1.py           M1 端到端 smoke（默认离线回放）
 services/drama-api/
   Dockerfile                  API 镜像
   pyproject.toml / uv.lock     项目配置与依赖锁
@@ -137,14 +195,17 @@ services/drama-api/
   app/
     main.py                   启动生命周期和错误处理
     config.py                 统一环境配置
-    database.py               SQLAlchemy 2.x / psycopg 连接和初始化命令
-    routers/health.py         健康检查
-    providers/                预留，只有 .gitkeep
-    prompts/                  预留，只有 .gitkeep
-    models/                   预留，只有 .gitkeep
-  tests/                      单元测试和真实数据库验收
+    database.py               SQLAlchemy 连接、初始化与迁移执行
+    rules.py                  镜头数、high 占比、降级、长度等硬规则
+    models/tables.py          SQLAlchemy Core 表定义
+    models/script.py          pydantic 请求/响应契约
+    providers/llm/            LLMProvider 接口、DeepSeek 适配器、回放适配器、价格表
+    prompts/                  大纲/剧本/分镜提示词模板
+    services/                 提示词渲染、schema 提示、剧本与分镜服务
+    routers/                  health / script / storyboard
+  tests/                      单元测试、DeepSeek 录制的响应和真实数据库验收
 services/minio/Dockerfile     从固定版本官方源码构建 MinIO
-Makefile                      up / down / test / lint
+Makefile                      up / down / test / lint / fixtures / smoke
 ```
 
 编排启动顺序依据 [Docker Compose 健康依赖机制](https://docs.docker.com/compose/how-tos/startup-order/)，

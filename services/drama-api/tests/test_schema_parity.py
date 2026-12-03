@@ -1,0 +1,79 @@
+"""Guard against drift between ``db/schema.sql`` and the SQLAlchemy tables."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from app.models.tables import metadata
+
+SCHEMA_PATH = Path(__file__).resolve().parents[3] / "db" / "schema.sql"
+MIGRATIONS_DIR = SCHEMA_PATH.parent / "migrations"
+
+_TABLE_BLOCK = re.compile(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\);", re.S)
+_COLUMN = re.compile(r"^\s{4}([a-z_]+)\s", re.M)
+
+
+def _sql_tables() -> dict[str, set[str]]:
+    text = SCHEMA_PATH.read_text(encoding="utf-8")
+    return {
+        name: set(_COLUMN.findall(body))
+        for name, body in _TABLE_BLOCK.findall(text)
+        if name != "schema_migrations"
+    }
+
+
+def test_schema_file_is_parsable():
+    tables = _sql_tables()
+
+    assert {"projects", "characters", "episodes", "shots", "assets", "llm_calls"} <= set(tables)
+
+
+def test_every_sql_table_has_a_model():
+    for name in _sql_tables():
+        assert name in metadata.tables, f"{name} 缺少 SQLAlchemy 定义"
+
+
+@pytest.mark.parametrize("table_name", sorted(_sql_tables()))
+def test_columns_match(table_name):
+    sql_columns = _sql_tables()[table_name]
+    model_columns = set(metadata.tables[table_name].columns.keys())
+
+    missing = sql_columns - model_columns
+    assert not missing, f"{table_name} 缺少列：{sorted(missing)}"
+    # Migrations may add columns that exist only as model additions.
+    extra = model_columns - sql_columns
+    allowed_extra = {
+        "premise",
+        "episode_count",
+        "logline",
+        "role",
+        "personality",
+        "end_hook",
+        "tags",
+        "attempt",
+        "ok",
+        "error",
+        "prompt_sha",
+        "episode_id",
+    }
+    assert extra <= allowed_extra
+
+
+def test_migration_adds_m1_columns():
+    files = sorted(path.name for path in MIGRATIONS_DIR.glob("*.sql"))
+    assert files and files[0].startswith("0002")
+
+    text = (MIGRATIONS_DIR / files[0]).read_text(encoding="utf-8")
+    for column in (
+        "premise",
+        "episode_count",
+        "logline",
+        "role",
+        "personality",
+        "end_hook",
+        "tags",
+    ):
+        assert column in text
+    assert "ADD COLUMN IF NOT EXISTS" in text
+    assert "llm_calls" in text

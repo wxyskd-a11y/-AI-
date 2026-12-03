@@ -1,0 +1,185 @@
+"""Storyboard splitting: script -> shot list -> ``shots`` table.
+
+The provider returns a shot list validated against :class:`StoryboardOut`; then
+:func:`app.rules.finalize_shots` enforces the editorial caps (shot count, high
+ratio, render mode, tag hygiene) before anything is written.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine, delete, select, update
+
+from app.models.script import Shot, StoryboardOut, UsageModel
+from app.models.tables import episodes, projects, shots, utcnow
+from app.providers.llm.base import LLMProvider
+from app.rules import SHOT_MAX, SHOT_MIN, finalize_shots, high_limit, validate_storyboard_shape
+from app.services import prompts
+from app.services.schema_hint import build_schema_hint
+from app.services.script_service import NotFound, get_characters, get_episode, get_project
+
+TARGET_MIN = 14
+TARGET_MAX = 16
+
+
+@dataclass
+class StoryboardOutcome:
+    episode_id: UUID
+    shots: list[Shot]
+    usage: UsageModel
+    attempts: int
+    warnings: list[str] = field(default_factory=list)
+    stats: dict = field(default_factory=dict)
+
+
+def _stats(shot_list: list[Shot]) -> dict:
+    total = len(shot_list)
+    high_count = sum(1 for shot in shot_list if shot.importance.value == "high")
+    render_modes: dict[str, int] = {}
+    motion_presets: dict[str, int] = {}
+    for shot in shot_list:
+        render_modes[shot.render_mode.value] = render_modes.get(shot.render_mode.value, 0) + 1
+        motion_presets[shot.motion_preset.value] = (
+            motion_presets.get(shot.motion_preset.value, 0) + 1
+        )
+    return {
+        "shot_count": total,
+        "high_count": high_count,
+        "high_ratio": round(high_count / total, 4) if total else 0.0,
+        "render_modes": render_modes,
+        "motion_presets": motion_presets,
+    }
+
+
+def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) -> StoryboardOutcome:
+    episode = get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    if not episode.get("script_json"):
+        raise ValueError(f"第 {episode['episode_no']} 集还没有剧本，请先调用 /script/episode")
+
+    project = get_project(engine, episode["project_id"])
+    if project is None:  # pragma: no cover - FK guarantees this
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+
+    cast = get_characters(engine, episode["project_id"])
+    prompt = prompts.render(
+        "storyboard",
+        DRAMA_TITLE=project["title"],
+        EPISODE_NO=episode["episode_no"],
+        CHARACTERS=prompts.characters_block(cast),
+        SCRIPT_JSON=episode["script_json"],
+        SHOT_MIN=SHOT_MIN,
+        SHOT_MAX=SHOT_MAX,
+        TARGET_MIN=TARGET_MIN,
+        TARGET_MAX=TARGET_MAX,
+        MAX_HIGH=high_limit(SHOT_MAX),
+        SHOT_SIZES=", ".join(
+            [
+                "extreme_wide",
+                "wide",
+                "full",
+                "medium",
+                "medium_close",
+                "close_up",
+                "extreme_close_up",
+            ]
+        ),
+        MOTION_PRESETS=", ".join(
+            [
+                "push_in",
+                "pull_out",
+                "pan_left",
+                "pan_right",
+                "tilt_up",
+                "tilt_down",
+                "shake",
+                "static",
+            ]
+        ),
+        SHOT_SCHEMA=build_schema_hint(StoryboardOut),
+    )
+
+    result = provider.chat_json(
+        prompt,
+        StoryboardOut,
+        system=prompts.system_prompt(),
+        temperature=0.6,
+        max_tokens=12000,
+        purpose="storyboard",
+        meta={"episode_id": str(episode_id)},
+        validator=validate_storyboard_shape,
+    )
+
+    raw_shots: StoryboardOut = result.data  # type: ignore[assignment]
+    final = finalize_shots(raw_shots)
+    warnings = list(final.warnings)
+
+    stamp = utcnow()
+    rows = []
+    for shot in final.shots:
+        rows.append(
+            {
+                "id": uuid4(),
+                "episode_id": episode_id,
+                "shot_no": shot.shot_no,
+                "scene": shot.scene,
+                "shot_size": shot.shot_size.value,
+                "camera_move": shot.camera_move,
+                "visual_prompt": shot.visual_prompt,
+                "dialogue_json": [line.model_dump(mode="json") for line in shot.dialogue],
+                "narration": shot.narration or None,
+                "importance": shot.importance.value,
+                "render_mode": shot.render_mode.value,
+                "motion_preset": shot.motion_preset.value,
+                "status": "pending",
+                "retry_count": 0,
+                "upgrade_reason": shot.upgrade_reason,
+                "tags": list(shot.tags),
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+        )
+
+    with engine.begin() as connection:
+        connection.execute(delete(shots).where(shots.c.episode_id == episode_id))
+        if rows:
+            connection.execute(shots.insert(), rows)
+        connection.execute(
+            update(episodes)
+            .where(episodes.c.id == episode_id)
+            .values(status="storyboarded", updated_at=stamp)
+        )
+        connection.execute(
+            update(projects)
+            .where(projects.c.id == episode["project_id"])
+            .values(status="storyboarded", updated_at=stamp)
+        )
+
+    stats = _stats(final.shots)
+    stats["downgraded_shots"] = final.downgraded
+    return StoryboardOutcome(
+        episode_id=episode_id,
+        shots=final.shots,
+        usage=result.usage.as_model(),
+        attempts=result.attempts,
+        warnings=warnings,
+        stats=stats,
+    )
+
+
+def list_shots(engine: Engine, episode_id: UUID) -> list[dict]:
+    with engine.connect() as connection:
+        rows = (
+            connection.execute(
+                select(shots).where(shots.c.episode_id == episode_id).order_by(shots.c.shot_no)
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(row) for row in rows]
+
+
+__all__ = ["StoryboardOutcome", "list_shots", "split_storyboard"]

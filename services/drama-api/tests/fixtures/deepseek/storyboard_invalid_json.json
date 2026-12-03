@@ -1,0 +1,28 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"shots\":[{\"shot_no\":1,\"scene\":\"场景1"
+      },
+      "finish_reason": "length"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 3000,
+    "completion_tokens": 1200,
+    "total_tokens": 4200,
+    "prompt_cache_hit_tokens": 400,
+    "prompt_cache_miss_tokens": 2600,
+    "prompt_tokens_details": {
+      "cached_tokens": 400
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    }
+  }
+}

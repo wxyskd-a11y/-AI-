@@ -25,8 +25,11 @@ class Settings(BaseSettings):
     minio_root_password: SecretStr
     minio_bucket: str = Field(min_length=3)
     deepseek_api_key: SecretStr | None = None
+    deepseek_base_url: str = Field(default="https://api.deepseek.com", min_length=1)
+    deepseek_model: str = Field(default="deepseek-flash", min_length=1)
     gemini_api_key: SecretStr | None = None
     budget_limit_usd: Decimal = Field(default=Decimal("10.00"), ge=0, allow_inf_nan=False)
+    usd_cny_rate: Decimal = Field(default=Decimal("7.2"), gt=0, allow_inf_nan=False)
 
     @field_validator("postgres_password", "minio_root_password")
     @classmethod
