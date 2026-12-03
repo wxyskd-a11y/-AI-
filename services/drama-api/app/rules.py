@@ -19,9 +19,8 @@ from app.models.script import (
     Shot,
     StoryboardOut,
 )
+from app.project_config import DEFAULT_DURATION_SEC, shot_count_range
 
-SHOT_MIN = 12
-SHOT_MAX = 18
 HIGH_RATIO_CAP = 0.20
 MAX_TAGS = 4
 DIALOGUE_SOFT_LIMIT = 20
@@ -35,7 +34,7 @@ def high_limit(total: int) -> int:
     """How many high-importance shots an episode of ``total`` shots may have."""
     if total <= 0:
         return 0
-    return max(1, floor(total * HIGH_RATIO_CAP + 1e-9))
+    return floor(total * HIGH_RATIO_CAP + 1e-9)
 
 
 # --------------------------------------------------------------------------- #
@@ -67,13 +66,16 @@ def validate_script(script: EpisodeScript) -> None:
             raise BusinessRuleError(f"场景 {scene.scene_no} 至少要有一条动作描述")
 
 
-def validate_storyboard_shape(out: StoryboardOut) -> None:
+def validate_storyboard_shape(
+    out: StoryboardOut, target_duration_sec: int = DEFAULT_DURATION_SEC
+) -> None:
+    shot_min, shot_max = shot_count_range(target_duration_sec)
     total = len(out.shots)
-    if total < SHOT_MIN:
-        raise BusinessRuleError(f"镜头数不足，需要至少 {SHOT_MIN} 个，实际 {total} 个")
-    if total > SHOT_MAX * 2:
+    if total < shot_min:
+        raise BusinessRuleError(f"镜头数不足，需要至少 {shot_min} 个，实际 {total} 个")
+    if total > shot_max * 2:
         raise BusinessRuleError(
-            f"镜头数过多，最多 {SHOT_MAX} 个（可略多以便截断），实际 {total} 个"
+            f"镜头数过多，最多 {shot_max} 个（可略多以便截断），实际 {total} 个"
         )
     numbers = [shot.shot_no for shot in out.shots]
     if len(numbers) != len(set(numbers)):
@@ -92,15 +94,18 @@ class FinalizeResult:
     downgraded: list[int] = field(default_factory=list)
 
 
-def finalize_shots(out: StoryboardOut) -> FinalizeResult:
+def finalize_shots(
+    out: StoryboardOut, target_duration_sec: int = DEFAULT_DURATION_SEC
+) -> FinalizeResult:
     """Enforce shot count, high ratio, render mode and tag hygiene."""
     warnings: list[str] = []
     shots = sorted(out.shots, key=lambda item: item.shot_no)
+    _, shot_max = shot_count_range(target_duration_sec)
 
-    if len(shots) > SHOT_MAX:
-        dropped = len(shots) - SHOT_MAX
-        shots = shots[:SHOT_MAX]
-        warnings.append(f"模型返回 {SHOT_MAX + dropped} 个镜头，按剧情顺序保留前 {SHOT_MAX} 个")
+    if len(shots) > shot_max:
+        dropped = len(shots) - shot_max
+        shots = shots[:shot_max]
+        warnings.append(f"模型返回 {shot_max + dropped} 个镜头，按剧情顺序保留前 {shot_max} 个")
 
     shots = [
         shot.model_copy(update={"shot_no": index}) for index, shot in enumerate(shots, start=1)
@@ -147,7 +152,7 @@ def finalize_shots(out: StoryboardOut) -> FinalizeResult:
 
 
 def dialogue_length_warnings(script: EpisodeScript, limit: int = DIALOGUE_SOFT_LIMIT) -> list[str]:
-    """Soft hint: long lines are allowed but hurt the 60-90s pacing."""
+    """Soft hint: long lines are allowed but slow down dialogue pacing."""
     long_lines: list[str] = []
     for scene in script.scenes:
         for beat in scene.beats:
@@ -166,8 +171,6 @@ __all__ = [
     "FinalizeResult",
     "HIGH_RATIO_CAP",
     "MAX_TAGS",
-    "SHOT_MAX",
-    "SHOT_MIN",
     "dialogue_length_warnings",
     "finalize_shots",
     "high_limit",

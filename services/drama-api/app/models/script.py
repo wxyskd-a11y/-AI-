@@ -14,6 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.project_config import DEFAULT_DURATION_SEC, AspectRatio, ContentMode
+
 # --------------------------------------------------------------------------- #
 # Enumerations
 # --------------------------------------------------------------------------- #
@@ -169,6 +171,9 @@ class OutlineRequest(BaseModel):
     premise: str = Field(min_length=1, max_length=600)
     episode_count: int = Field(ge=1, le=30)
     style_notes: str | None = Field(default=None, max_length=300)
+    aspect_ratio: AspectRatio = "16:9"
+    target_duration_sec: int = Field(default=DEFAULT_DURATION_SEC, gt=0, strict=True)
+    content_mode: ContentMode = "original"
 
 
 class EpisodeIdRequest(BaseModel):
@@ -354,7 +359,7 @@ class Shot(BaseModel):
 class StoryboardOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    shots: list[Shot] = Field(min_length=1, max_length=60)
+    shots: list[Shot] = Field(min_length=1)
 
 
 # --------------------------------------------------------------------------- #

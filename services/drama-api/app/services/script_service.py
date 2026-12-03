@@ -20,6 +20,7 @@ from app.models.script import (
     UsageModel,
 )
 from app.models.tables import characters, episodes, projects, utcnow
+from app.project_config import prompt_settings
 from app.providers.llm.base import LLMError, LLMProvider
 from app.rules import (
     BusinessRuleError,
@@ -135,6 +136,9 @@ def create_outline(
                 premise=request.premise,
                 episode_count=request.episode_count,
                 style_notes=request.style_notes,
+                aspect_ratio=request.aspect_ratio,
+                target_duration_sec=request.target_duration_sec,
+                content_mode=request.content_mode,
                 status="outlining",
                 created_at=now,
                 updated_at=now,
@@ -151,6 +155,7 @@ def create_outline(
         CHARACTER_MIN=CHARACTER_MIN,
         CHARACTER_MAX=CHARACTER_MAX,
         OUTLINE_SCHEMA=build_schema_hint(OutlineOut),
+        **prompt_settings(request.aspect_ratio, request.target_duration_sec),
     )
 
     try:
@@ -277,6 +282,7 @@ def generate_episode_script(
         SCENE_MIN=SCENE_MIN,
         SCENE_MAX=SCENE_MAX,
         EPISODE_SCHEMA=build_schema_hint(EpisodeScript),
+        **prompt_settings(project["aspect_ratio"], project["target_duration_sec"]),
     )
 
     result = provider.chat_json(

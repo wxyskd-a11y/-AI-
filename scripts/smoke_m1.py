@@ -44,10 +44,15 @@ from app.models.tables import (  # noqa: E402
     projects,
     shots,
 )
+from app.project_config import COMPOSITION, DEFAULT_DURATION_SEC, shot_count_range  # noqa: E402
 from app.providers.llm.deepseek import DeepSeekProvider  # noqa: E402
-from app.providers.llm.fixture import FixtureProvider, load_deepseek_response  # noqa: E402
+from app.providers.llm.fixture import (  # noqa: E402
+    FixtureProvider,
+    configured_storyboard_response,
+    load_deepseek_response,
+)
 from app.providers.llm.pricing import estimate_cost_cny, is_peak  # noqa: E402
-from app.rules import HIGH_RATIO_CAP, SHOT_MAX, SHOT_MIN  # noqa: E402
+from app.rules import HIGH_RATIO_CAP  # noqa: E402
 from app.services.script_service import create_outline, generate_episode_script  # noqa: E402
 from app.services.storyboard_service import split_storyboard  # noqa: E402
 
@@ -62,6 +67,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--premise", default=DEFAULT_PREMISE, help="一句话设定")
     parser.add_argument("--title", default=None, help="剧名（不给就让模型自己想）")
     parser.add_argument("--episode-count", type=int, default=3, help="集数，默认 3")
+    parser.add_argument("--aspect-ratio", choices=("16:9", "9:16"), default="16:9")
+    parser.add_argument("--target-duration-sec", type=int, default=DEFAULT_DURATION_SEC)
+    parser.add_argument("--content-mode", choices=("original", "fan"), default="original")
     parser.add_argument(
         "--sqlite",
         default=str(REPO_ROOT / "data" / "smoke.db"),
@@ -97,14 +105,14 @@ def build_engine(args: argparse.Namespace):
     return engine, f"sqlite:{path}"
 
 
-def build_provider(engine, *, live: bool):
+def build_provider(engine, *, live: bool, aspect_ratio: str, target_duration_sec: int):
     call_logger = make_call_logger(engine)
     if live:
         return DeepSeekProvider(call_logger=call_logger)
     fixtures = [
         load_deepseek_response("outline_ok"),
         load_deepseek_response("episode_ok"),
-        load_deepseek_response("storyboard_ok"),
+        configured_storyboard_response(aspect_ratio, target_duration_sec),
     ]
     return FixtureProvider(fixtures, call_logger=call_logger)
 
@@ -132,7 +140,17 @@ def main(argv: list[str] | None = None) -> int:
     with engine.connect() as connection:
         previous_call_ids = set(connection.execute(select(llm_calls.c.id)).scalars())
 
-    provider = build_provider(engine, live=live)
+    shot_min, shot_max = shot_count_range(args.target_duration_sec)
+    print(
+        f"画幅：{args.aspect_ratio}；目标：{args.target_duration_sec} 秒；"
+        f"镜头：{shot_min}～{shot_max}"
+    )
+    provider = build_provider(
+        engine,
+        live=live,
+        aspect_ratio=args.aspect_ratio,
+        target_duration_sec=args.target_duration_sec,
+    )
     print(f"模型：{provider.model}")
 
     request = OutlineRequest(
@@ -140,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         genre=args.genre,
         premise=args.premise,
         episode_count=args.episode_count,
+        aspect_ratio=args.aspect_ratio,
+        target_duration_sec=args.target_duration_sec,
+        content_mode=args.content_mode,
     )
 
     print("\n[1/3] 生成大纲 …")
@@ -259,8 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     checks.append(
         (
-            f"第 1 集镜头 {SHOT_MIN}~{SHOT_MAX} 条",
-            SHOT_MIN <= shot_count <= SHOT_MAX,
+            f"第 1 集镜头 {shot_min}~{shot_max} 条",
+            shot_min <= shot_count <= shot_max,
             f"实际 {shot_count}",
         )
     )
@@ -273,6 +294,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     checks.append(("llm_calls 表 ≥3 条", call_count >= 3, f"实际 {call_count}"))
     checks.append(("三个接口的 usage 都非 0", total_cny > 0, money(total_cny)))
+    if not live:
+        checks.append(
+            (
+                "三步提示词含项目构图和动态镜头范围",
+                all(
+                    COMPOSITION[args.aspect_ratio] in messages[1]["content"]
+                    and f"{shot_min}～{shot_max}" in messages[1]["content"]
+                    for messages in provider.calls
+                ),
+                f"{args.aspect_ratio} / {shot_min}～{shot_max}",
+            )
+        )
 
     failed = 0
     for name, ok, detail in checks:

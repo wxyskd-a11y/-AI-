@@ -1,4 +1,4 @@
-请为一部竖屏微短剧写完整大纲，输出 json 对象。
+请为一部短剧写完整大纲，输出 json 对象。
 
 ## 创作输入
 - 用户给的剧名（可为空，为空时由你拟一个）：{{TITLE_HINT}}
@@ -6,6 +6,9 @@
 - 故事核：{{PREMISE}}
 - 集数：{{EPISODE_COUNT}}
 - 风格补充：{{STYLE_NOTES}}
+- 画幅：{{ASPECT_RATIO}}；每集目标时长 {{TARGET_DURATION_SEC}} 秒。
+- 平均每镜头 4～6 秒，按 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头规划本集剧情容量。
+- 构图约束：{{COMPOSITION}}。
 
 ## 人物设计
 - 全剧固定 {{CHARACTER_MIN}}～{{CHARACTER_MAX}} 个角色，含主角、对手、助攻/情感支点三类功能位，角色之间要有利益冲突。

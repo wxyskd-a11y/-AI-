@@ -41,6 +41,9 @@ def test_columns_match(table_name):
     # Migrations may add columns that exist only as model additions.
     extra = model_columns - sql_columns
     allowed_extra = {
+        "aspect_ratio",
+        "target_duration_sec",
+        "content_mode",
         "premise",
         "episode_count",
         "logline",

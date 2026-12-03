@@ -21,14 +21,14 @@ def test_high_limit_is_twenty_percent_rounded_down():
     assert high_limit(12) == 2
     assert high_limit(15) == 3
     assert high_limit(18) == 3
-    assert high_limit(1) == 1
+    assert high_limit(1) == 0
 
 
 def test_finalize_downgrades_extra_high_shots():
     shots = [make_shot(index, importance="high", render_mode="ai_video") for index in range(1, 9)]
     shots += [make_shot(index, importance="low") for index in range(9, 16)]
 
-    result = finalize_shots(StoryboardOut(shots=shots))
+    result = finalize_shots(StoryboardOut(shots=shots), target_duration_sec=72)
 
     assert len(result.shots) == 15
     assert sum(1 for shot in result.shots if shot.importance == Importance.high) == 3
@@ -47,7 +47,7 @@ def test_finalize_downgrades_extra_high_shots():
 def test_finalize_truncates_extra_shots_and_renumbers():
     shots = [make_shot(index) for index in range(1, 21)]
 
-    result = finalize_shots(StoryboardOut(shots=shots))
+    result = finalize_shots(StoryboardOut(shots=shots), target_duration_sec=72)
 
     assert len(result.shots) == 18
     assert [shot.shot_no for shot in result.shots] == list(range(1, 19))
@@ -57,7 +57,7 @@ def test_finalize_truncates_extra_shots_and_renumbers():
 def test_finalize_forces_still_motion_for_non_high_shots():
     shots = [make_shot(index, importance="mid", render_mode="ai_video") for index in range(1, 16)]
 
-    result = finalize_shots(StoryboardOut(shots=shots))
+    result = finalize_shots(StoryboardOut(shots=shots), target_duration_sec=72)
 
     assert all(shot.render_mode == RenderMode.still_motion for shot in result.shots)
 
@@ -66,7 +66,7 @@ def test_finalize_deduplicates_tags_and_caps_them():
     shot = make_shot(1, tags=["雨夜", "雨夜", "", "对峙", "特写", "冷光", "近景"])
     shots = [shot] + [make_shot(index) for index in range(2, 16)]
 
-    result = finalize_shots(StoryboardOut(shots=shots))
+    result = finalize_shots(StoryboardOut(shots=shots), target_duration_sec=72)
 
     assert result.shots[0].tags == ["雨夜", "对峙", "特写", "冷光"]
 
@@ -248,7 +248,7 @@ def test_important_shot_keeps_ai_video():
         make_shot(index) for index in range(2, 16)
     ]
 
-    result = finalize_shots(StoryboardOut(shots=shots))
+    result = finalize_shots(StoryboardOut(shots=shots), target_duration_sec=72)
 
     assert result.shots[0].importance == Importance.high
     assert result.shots[0].render_mode == RenderMode.ai_video

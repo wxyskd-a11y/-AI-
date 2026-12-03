@@ -95,3 +95,33 @@ def test_migrations_preserve_literal_percent_and_run_once(tmp_path, monkeypatch)
     finally:
         with connect(settings) as connection:
             connection.execute("DELETE FROM schema_migrations WHERE version = %s", (version,))
+
+
+def test_project_format_migration_preserves_old_rows_and_enforces_values():
+    settings = load_settings()
+    with connect(settings) as connection:
+        try:
+            # This transaction-local legacy table shadows public.projects.
+            connection.execute("CREATE TEMP TABLE projects (id INTEGER PRIMARY KEY, title TEXT)")
+            connection.execute("INSERT INTO projects VALUES (1, 'legacy project')")
+            migration = database.MIGRATIONS_DIR / "0003_project_format.sql"
+            connection.execute(migration.read_text(encoding="utf-8"))
+            assert connection.execute(
+                "SELECT title, aspect_ratio, target_duration_sec, content_mode FROM projects"
+            ).fetchone() == ("legacy project", "16:9", 180, "original")
+            for column, invalid in [
+                ("aspect_ratio", "1:1"),
+                ("target_duration_sec", 0),
+                ("content_mode", "invalid"),
+            ]:
+                with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+                    connection.execute(
+                        psycopg.sql.SQL("UPDATE projects SET {} = %s").format(
+                            psycopg.sql.Identifier(column)
+                        ),
+                        (invalid,),
+                    )
+            with pytest.raises(psycopg.errors.NotNullViolation), connection.transaction():
+                connection.execute("UPDATE projects SET aspect_ratio = NULL")
+        finally:
+            connection.rollback()

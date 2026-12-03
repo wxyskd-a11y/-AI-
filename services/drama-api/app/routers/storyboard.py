@@ -98,6 +98,9 @@ def read_project(project_id: UUID, request: Request) -> dict:
     return {
         "project": {
             "id": str(project["id"]),
+            "aspect_ratio": project["aspect_ratio"],
+            "target_duration_sec": project["target_duration_sec"],
+            "content_mode": project["content_mode"],
             "title": project["title"],
             "genre": project["genre"],
             "logline": project["logline"],

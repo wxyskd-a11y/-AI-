@@ -1,4 +1,4 @@
-﻿请把这集剧本拆成分镜表，输出 json 对象。这是 9:16 竖屏短剧，单集成片 60～90 秒。
+请把这集剧本拆成分镜表，输出 json 对象。画幅 {{ASPECT_RATIO}}，本集目标时长 {{TARGET_DURATION_SEC}} 秒。
 
 ## 本集信息
 - 剧名：{{DRAMA_TITLE}}
@@ -9,7 +9,7 @@
 {{SCRIPT_JSON|json}}
 
 ## 分镜要求
-- 拆 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头，推荐 14～16 个；按剧本顺序，`shot_no` 从 1 连续编号，不跳号不重复。
+- 平均每镜头 4～6 秒，拆 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头；按剧本顺序，`shot_no` 从 1 连续编号，不跳号不重复。
 - `scene` 用“场景编号+地点”的形式，例如“场景1 酒店洗手间”，必须与剧本场景对应。
 - `shot_size` 只能是：{{SHOT_SIZES}}。
 - `camera_move` 用一句话写运镜方式，例如“缓慢推进到面部”“横向跟拍”。
@@ -18,7 +18,7 @@
 - `visual_prompt` 只描述画面本身，60～120 字，必须包含：景别、构图、光线氛围、人物动作、表情。
   - **不要重复角色外貌**（发型、脸型、服装细节一律不写），直接写角色名，例如“林晚站在洗手台前，手撑台面”，外貌由后续步骤从角色档案注入。
   - **画面中不要出现任何文字**：不写字幕、招牌文字、手机屏幕内容、书页文字。
-  - **人物不要贴边构图**：主体保持在画面中部，四周留出约 15% 空白，给后续运镜留空间。
+  - **人物不要贴边构图**：{{COMPOSITION}}。
   - 不要写镜头运动词（那是 camera_move 的事），不要写配乐和对白。
 - `dialogue` 是本镜头内的对白数组，元素为 {speaker, text, emotion}；`speaker` 必须是上面角色名单里的名字，`text` 直接取自剧本台词，单句不超过 20 字；没有对白的镜头给空数组。
 - `narration` 是本镜头需要的旁白，没有就留空字符串；旁白不超过 40 字。
@@ -31,4 +31,4 @@
 {{SHOT_SCHEMA}}
 
 ## 输出样例（仅示范结构）
-{"shots":[{"shot_no":1,"scene":"场景1 酒店洗手间","shot_size":"medium_close","camera_move":"缓慢推进","visual_prompt":"中近景，林晚站在洗手台前抬头看向镜面，冷白顶光从上方打下，镜面雾气未散，她眼神从茫然转为清明，画面中部构图，四周留白","dialogue":[],"narration":"","importance":"high","render_mode":"ai_video","motion_preset":"push_in","tags":["开场钩子","镜面","冷光"]}]}
+{"shots":[{"shot_no":1,"scene":"场景1 酒店洗手间","shot_size":"medium_close","camera_move":"缓慢推进","visual_prompt":"中近景，林晚站在洗手台前抬头看向镜面，冷白顶光从上方打下，镜面雾气未散，她眼神从茫然转为清明，{{COMPOSITION}}","dialogue":[],"narration":"","importance":"high","render_mode":"ai_video","motion_preset":"push_in","tags":["开场钩子","镜面","冷光"]}]}

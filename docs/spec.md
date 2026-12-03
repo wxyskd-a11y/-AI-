@@ -193,8 +193,8 @@ services/drama-api/app/
 
 | 规则 | 落点 |
 | --- | --- |
-| 竖屏 9:16，每集 60–90 秒 | `prompts/storyboard.md` 固定说明 |
-| 每集 12–18 个镜头 | `rules.SHOT_MIN/SHOT_MAX`，超量截断重排，不足触发重试 |
+| 画幅与每集目标时长 | projects 配置，默认 `16:9`、180 秒，贯通三个提示词 |
+| 动态镜头范围 | `project_config.shot_count_range()`，平均 4～6 秒一镜；超量截断重排，不足触发重试 |
 | 开头 3 秒内出钩子 | outline/episode 模板要求前 1–2 个 beat 落钩子 |
 | 结尾留悬念 | `episodes.end_hook`，剧本最后一个 beat 回扣 |
 | 对白短、口语化，单句 ≤20 字 | 模板硬要求；`rules.dialogue_length_warnings` 记 warning |
@@ -261,7 +261,7 @@ pydantic 字段错误、业务规则不满足）写进下一轮 prompt 的 `## �
 1. `make test` 全绿（本地等价命令：`python -m pytest`）。
 2. `make lint` 通过（`ruff check .` + `ruff format --check .`）。
 3. `python scripts/smoke_m1.py` 后库里应有：1 个 project、≥3 个 characters、3 个 episodes、
-   第 1 集 12–18 条 shots，high 占比 ≤ 20%，`llm_calls` ≥ 3 条。
+   第 1 集 shots 数在按目标时长推算的范围内，high 占比 ≤ 20%，`llm_calls` ≥ 3 条。
 4. smoke 会打印本次 token 总量与费用估算（CNY 与 USD）。
 
 2026-12-03 修复检查：139 项本地测试、服务代码与 smoke 脚本的 Ruff 规则和格式检查、
@@ -277,4 +277,28 @@ CI 同样在真实 PostgreSQL 上连续运行两次 smoke，保留已有产物�
 全部通过，包含 139 项测试、2 项 PostgreSQL 集成测试、四服务健康启动、
 连续两次 PostgreSQL 离线 smoke 和 API 重启后的健康检查。
 本次未执行真实 DeepSeek 调用，未验证真实输出质量或实际账单；验收后仅补充文档记录。
+
+## M1 补丁：画幅与时长配置
+
+- 迁移 `0003_project_format.sql` 为 projects 新增非空字段：`aspect_ratio`（16:9/9:16，默认16:9）、
+  `target_duration_sec`（正整数，默认180）、`content_mode`（original/fan，默认original）。
+  已有行获得默认值，已有剧本、分镜和主外键保留。初始化重复执行仍由迁移版本表保护。
+- `/script/outline` 允许省略这三个入参，写入项目；非法枚举、非正整数或 null 返回统一422。
+  `/projects/{id}` 回显配置；`content_mode` 只作为标记存储，不改变提示词或增加发布功能。
+- 大纲、剧本、分镜提示词共用项目配置；系统提示词中去掉固定画幅，样例构图也随画幅变化。
+  16:9：横构图，主体可偏三分线，左右留出平移空间，上下留少量边距。
+  9:16：竖构图，主体居中偏上，上下留出推拉和摇镜空间。
+- 镜头范围下界为 `ceil(target_duration_sec / 6)`，上界为 `floor(target_duration_sec / 4)`。
+  极短时长下至少一镜，上界不小于下界；这是文本规划估计，不校验或合成实际媒体时长。
+  180秒为30～45镜，120秒为20～30镜；取消旧的固定60镜输出模型上限，校验、重试与截断均用项目范围。
+  分镜输出 token 额度随镜头范围扩大，至少12000，按上界每镜500 token预留。
+- high占比仍严格不超过20%，向下取整（不足5镜时可为0）；其余运镜枚举、无画面文字、短句口语对白等规则不变。
+- 离线 smoke 可使用 `--aspect-ratio`、`--target-duration-sec`、`--content-mode`，使用按配置构造的
+  合成 mock 响应（复用样例镜头、重排编号并替换构图描述），并断言三个提示词包含构图与动态镜头范围。
+  mock usage沿用样例，不是当前文本的真实 token 数或账单。
+
+本地验收：165项测试、Ruff与依赖锁检查通过。16:9/180秒 smoke为36镜，9:16/120秒为24镜，
+二者构图、镜头范围与high占比检查通过。CI同样依次运行两种画幅的PostgreSQL smoke，
+并新增旧项目迁移保留数据、默认值回填、枚举及非空约束的真实数据库回归检查。
+未接入生图、配音、视频、发布或其他媒体能力，未执行付费模型请求。
 

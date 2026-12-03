@@ -6,8 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+from app.database import make_call_logger
 from app.models.tables import llm_calls
-from app.providers.llm.fixture import FixtureProvider
+from app.project_config import COMPOSITION
+from app.providers.llm.fixture import FixtureProvider, configured_storyboard_response
 from tests.conftest import load_fixture
 
 
@@ -49,6 +51,7 @@ def test_full_chain_through_http(client, engine):
             "genre": "重生逆袭",
             "premise": "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，她决定先一步掀了桌子。",
             "episode_count": 3,
+            "target_duration_sec": 72,
         },
     )
     assert outline.status_code == 200, outline.text
@@ -115,6 +118,7 @@ def test_split_before_script_returns_invalid_request(client):
             "genre": "重生逆袭",
             "premise": "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，她决定先一步掀了桌子。",
             "episode_count": 3,
+            "target_duration_sec": 72,
         },
     ).json()
 
@@ -148,6 +152,7 @@ def test_llm_exhaustion_returns_502(engine, configured_env, monkeypatch):
                 "genre": "重生逆袭",
                 "premise": "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，她决定先一步掀了桌子。",
                 "episode_count": 3,
+                "target_duration_sec": 72,
             },
         )
 
@@ -162,3 +167,89 @@ def test_unknown_project_returns_not_found(client):
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    "options, ratio, duration, mode, bounds, count",
+    [
+        ({}, "16:9", 180, "original", "30～45", 36),
+        (
+            {"aspect_ratio": "9:16", "target_duration_sec": 120, "content_mode": "fan"},
+            "9:16",
+            120,
+            "fan",
+            "20～30",
+            24,
+        ),
+        ({"target_duration_sec": 360}, "16:9", 360, "original", "60～90", 72),
+    ],
+)
+def test_project_settings_flow_through_all_text_endpoints(
+    client, engine, options, ratio, duration, mode, bounds, count
+):
+    provider = FixtureProvider(
+        [
+            load_fixture("outline_ok"),
+            load_fixture("episode_ok"),
+            configured_storyboard_response(ratio, duration),
+        ],
+        call_logger=make_call_logger(engine),
+    )
+    client.app.state.provider = provider
+    response = client.post(
+        "/script/outline",
+        json={
+            "genre": "测试",
+            "premise": "画幅和时长配置贯通测试",
+            "episode_count": 3,
+            **options,
+        },
+    )
+    assert response.status_code == 200, response.text
+    outline = response.json()
+    episode_id = outline["episodes"][0]["episode_id"]
+    assert client.post("/script/episode", json={"episode_id": episode_id}).status_code == 200
+    result = client.post("/storyboard/split", json={"episode_id": episode_id})
+    assert result.status_code == 200, result.text
+    assert len(result.json()["shots"]) == count
+    assert result.json()["stats"]["high_ratio"] <= 0.2
+    detail = client.get(f"/projects/{outline['project_id']}").json()["project"]
+    assert (detail["aspect_ratio"], detail["target_duration_sec"], detail["content_mode"]) == (
+        ratio,
+        duration,
+        mode,
+    )
+    for messages in provider.calls:
+        prompt = messages[1]["content"]
+        assert COMPOSITION[ratio] in prompt
+        assert bounds in prompt
+        assert f"{duration} 秒" in prompt
+        assert COMPOSITION["9:16" if ratio == "16:9" else "16:9"] not in prompt
+    assert len(provider.calls) == 3
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"aspect_ratio": "1:1"},
+        {"aspect_ratio": None},
+        {"content_mode": "other"},
+        {"target_duration_sec": 0},
+        {"target_duration_sec": -1},
+        {"target_duration_sec": 1.5},
+        {"target_duration_sec": "180"},
+        {"target_duration_sec": None},
+    ],
+)
+def test_invalid_project_settings_return_422(client, options):
+    result = client.post(
+        "/script/outline",
+        json={
+            "genre": "测试",
+            "premise": "配置校验测试",
+            "episode_count": 3,
+            **options,
+        },
+    )
+    assert result.status_code == 422
+    assert result.json()["error"]["code"] == "VALIDATION_ERROR"

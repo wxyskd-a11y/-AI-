@@ -16,6 +16,7 @@ def outline_request(**overrides) -> OutlineRequest:
         "genre": "重生逆袭",
         "premise": "被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚，她决定先一步掀了桌子。",
         "episode_count": 3,
+        "target_duration_sec": 72,
     }
     payload.update(overrides)
     return OutlineRequest(**payload)

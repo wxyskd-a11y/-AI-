@@ -25,13 +25,27 @@ make up
 
 ## M1：剧本与分镜
 
+`POST /script/outline` 新增可省略的项目配置：
+
+| 字段 | 允许值 | 默认值 |
+| --- | --- | --- |
+| `aspect_ratio` | `16:9` / `9:16` | `16:9` |
+| `target_duration_sec` | 正整数秒数 | `180` |
+| `content_mode` | `original` / `fan` | `original` |
+
+迁移 `0003_project_format.sql` 为已有项目补齐这些默认值，保留原有剧本、分镜和关联记录。
+`GET /projects/{id}` 返回这些配置；`content_mode` 只保存标记，不影响生成或发布行为。
+三个提示词都会收到项目画幅、时长、构图约束和镜头范围，系统提示词不再固定竖屏。
+横画幅允许主体偏三分线并预留左右平移空间；竖画幅主体居中偏上，预留上下推拉与摇镜空间。
+时长只用于文本规划，不代表已生成媒体或测得实际成片时长。
+
 三个接口按「大纲 → 剧本 → 分镜」顺序调用，每一步都落库，可单独重跑（重跑覆盖旧结果）。
 
 ```sh
 # 1. 大纲：剧名、梗概、角色、分集
 curl -X POST http://localhost:8000/script/outline \
   -H 'content-type: application/json' \
-  -d '{"genre":"重生逆袭","premise":"被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚","episode_count":3}'
+  -d '{"genre":"重生逆袭","premise":"被未婚夫与闺蜜联手害死的林晚重生回订婚宴当晚","episode_count":3,"aspect_ratio":"16:9","target_duration_sec":180,"content_mode":"original"}'
 
 # 2. 单集剧本（episode_id 来自上一步返回的 episodes[].episode_id）
 curl -X POST http://localhost:8000/script/episode \
@@ -48,7 +62,7 @@ curl http://localhost:8000/projects/<PROJECT_ID>
 curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 ```
 
-规则由服务端强制执行，不依赖模型自觉：每集 12–18 个镜头（超量截断并重排镜号）、
+规则由服务端强制执行，不依赖模型自觉：镜头数量按项目目标时长推算（平均每镜 4～6 秒，默认 180 秒为 30～45 镜；超量截断并重排镜号）、
 `importance=high` 不超过本集 20%（超限自动降为 `mid` 并写 `upgrade_reason`）、
 非 high 镜头一律 `still_motion`、`motion_preset` 只能取
 `push_in` / `pull_out` / `pan_left` / `pan_right` / `tilt_up` / `tilt_down` / `shake` / `static`。
@@ -63,6 +77,9 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 # 离线：回放 tests/fixtures/deepseek 里录好的响应，不联网、不花钱
 python scripts/smoke_m1.py --genre 重生逆袭
 
+# 另一种画幅与时长（同样只生成文本，默认离线）
+python scripts/smoke_m1.py --aspect-ratio 9:16 --target-duration-sec 120 --content-mode fan
+
 # 真实调用（会产生费用）
 RUN_LIVE=1 DEEPSEEK_API_KEY=sk-... python scripts/smoke_m1.py --genre 重生逆袭
 
@@ -71,7 +88,7 @@ make smoke        # 或 make smoke-live
 ```
 
 脚本依次生成 3 集大纲、第 1 集剧本和分镜，最后打印 token 总量与 CNY/USD 费用估算，
-并断言库里确实有 1 个项目、≥3 个角色、3 集、第 1 集 12–18 条镜头、high ≤ 20%、≥3 条调用记录。
+并断言库里确实有 1 个项目、≥3 个角色、3 集、第 1 集镜头数在项目目标时长推算范围内、high ≤ 20%、≥3 条调用记录。
 项目、角色和集数按本轮项目统计，调用记录按本轮新增统计；已有项目不会导致重复运行误报。
 PostgreSQL smoke 会保留新生成的数据，不会清空已有项目。
 

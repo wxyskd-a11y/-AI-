@@ -6,6 +6,7 @@ import re
 import pytest
 
 from app.models.script import MOTION_PRESETS, SHOT_SIZES, Character
+from app.project_config import prompt_settings
 from app.services import prompts
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Z0-9_]+)")
@@ -125,11 +126,20 @@ def test_storyboard_template_forbids_text_in_frame():
     assert "外貌" in text
 
 
-def test_storyboard_template_is_vertical_video():
-    text = render("storyboard")
-
-    assert "9:16" in text
-    assert "60" in text and "90" in text
+@pytest.mark.parametrize("name", ["outline", "episode", "storyboard"])
+@pytest.mark.parametrize("aspect_ratio", ["16:9", "9:16"])
+def test_templates_use_project_settings(name, aspect_ratio):
+    text = render(name, **prompt_settings(aspect_ratio, 180))
+    assert aspect_ratio in text
+    assert "180 秒" in text
+    assert "30～45" in text
+    assert (
+        "横构图，主体可偏三分线，左右留出平移空间，上下留少量边距"
+        if aspect_ratio == "16:9"
+        else "竖构图，主体居中偏上，上下留出推拉和摇镜空间"
+    ) in text
+    assert "60～90 秒" not in text
+    assert "12～18" not in text
 
 
 def test_episode_template_limits_dialogue_length():

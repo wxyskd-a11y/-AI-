@@ -14,14 +14,12 @@ from sqlalchemy import Engine, delete, select, update
 
 from app.models.script import Shot, StoryboardOut, UsageModel
 from app.models.tables import episodes, projects, shots, utcnow
+from app.project_config import prompt_settings, shot_count_range
 from app.providers.llm.base import LLMProvider
-from app.rules import SHOT_MAX, SHOT_MIN, finalize_shots, high_limit, validate_storyboard_shape
+from app.rules import finalize_shots, high_limit, validate_storyboard_shape
 from app.services import prompts
 from app.services.schema_hint import build_schema_hint
 from app.services.script_service import NotFound, get_characters, get_episode, get_project
-
-TARGET_MIN = 14
-TARGET_MAX = 16
 
 
 @dataclass
@@ -65,17 +63,16 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
         raise NotFound(f"项目不存在：{episode['project_id']}")
 
     cast = get_characters(engine, episode["project_id"])
+    duration = project["target_duration_sec"]
+    _, shot_max = shot_count_range(duration)
     prompt = prompts.render(
         "storyboard",
         DRAMA_TITLE=project["title"],
         EPISODE_NO=episode["episode_no"],
         CHARACTERS=prompts.characters_block(cast),
         SCRIPT_JSON=episode["script_json"],
-        SHOT_MIN=SHOT_MIN,
-        SHOT_MAX=SHOT_MAX,
-        TARGET_MIN=TARGET_MIN,
-        TARGET_MAX=TARGET_MAX,
-        MAX_HIGH=high_limit(SHOT_MAX),
+        MAX_HIGH=high_limit(shot_max),
+        **prompt_settings(project["aspect_ratio"], duration),
         SHOT_SIZES=", ".join(
             [
                 "extreme_wide",
@@ -107,14 +104,14 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
         StoryboardOut,
         system=prompts.system_prompt(),
         temperature=0.6,
-        max_tokens=12000,
+        max_tokens=max(12000, shot_max * 500),
         purpose="storyboard",
         meta={"episode_id": str(episode_id)},
-        validator=validate_storyboard_shape,
+        validator=lambda out: validate_storyboard_shape(out, duration),
     )
 
     raw_shots: StoryboardOut = result.data  # type: ignore[assignment]
-    final = finalize_shots(raw_shots)
+    final = finalize_shots(raw_shots, duration)
     warnings = list(final.warnings)
 
     stamp = utcnow()

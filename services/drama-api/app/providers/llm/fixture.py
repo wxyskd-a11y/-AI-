@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from app.project_config import COMPOSITION, DEFAULT_DURATION_SEC, AspectRatio, shot_count_range
 from app.providers.llm.base import (
     CompletionRaw,
     LLMError,
@@ -49,6 +50,29 @@ def load_deepseek_response(name: str) -> dict[str, Any]:
 def load_content(name: str) -> str:
     payload = load_deepseek_response(name)
     return payload["choices"][0]["message"]["content"]
+
+
+def configured_storyboard_response(
+    aspect_ratio: AspectRatio = "16:9", target_duration_sec: int = DEFAULT_DURATION_SEC
+) -> dict[str, Any]:
+    """Synthetic offline response derived from fixtures; never calls a model."""
+    response = load_deepseek_response("storyboard_ok")
+    payload = json.loads(response["choices"][0]["message"]["content"])
+    originals = payload["shots"]
+    minimum, maximum = shot_count_range(target_duration_sec)
+    count = min(maximum, max(minimum, target_duration_sec // 5))
+    planned = []
+    for index in range(count):
+        shot = dict(originals[index % len(originals)])
+        shot["shot_no"] = index + 1
+        shot["visual_prompt"] = (
+            shot["visual_prompt"].rsplit("，", 1)[0] + "，" + COMPOSITION[aspect_ratio]
+        )
+        planned.append(shot)
+    response["choices"][0]["message"]["content"] = json.dumps(
+        {"shots": planned}, ensure_ascii=False
+    )
+    return response
 
 
 class FixtureProvider(LLMProvider):

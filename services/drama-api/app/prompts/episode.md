@@ -8,6 +8,9 @@
 - 本集剧情：{{EPISODE_SUMMARY}}
 - 本集结尾钩子（最后必须落到这里）：{{END_HOOK}}
 - 上一集回顾（可能为空）：{{PREV_RECAP}}
+- 画幅：{{ASPECT_RATIO}}；每集目标时长 {{TARGET_DURATION_SEC}} 秒。
+- 平均每镜头 4～6 秒，按 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头规划本集剧情容量。
+- 构图约束：{{COMPOSITION}}。
 
 ## 角色（必须使用这些名字说话）
 {{CHARACTERS}}

@@ -15,12 +15,17 @@ def test_offline_smoke_can_run_again_with_existing_data(tmp_path, monkeypatch, c
     database = tmp_path / "smoke.sqlite"
     args = ["--sqlite", str(database), "--keep-db"]
 
-    assert smoke.main(args) == 0
-    assert smoke.main(args) == 0
+    assert smoke.main(args + ["--aspect-ratio", "16:9"]) == 0
+    assert smoke.main(args + ["--aspect-ratio", "9:16", "--target-duration-sec", "120"]) == 0
     engine = create_engine(f"sqlite+pysqlite:///{database.as_posix()}")
     try:
         with engine.connect() as connection:
             assert connection.execute(select(func.count()).select_from(projects)).scalar_one() == 2
             assert connection.execute(select(func.count()).select_from(llm_calls)).scalar_one() == 6
+            rows = connection.execute(select(projects)).mappings().all()
+            assert {(row["aspect_ratio"], row["target_duration_sec"]) for row in rows} == {
+                ("16:9", 180),
+                ("9:16", 120),
+            }
     finally:
         engine.dispose()
