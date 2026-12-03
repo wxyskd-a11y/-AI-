@@ -103,7 +103,7 @@ class S3Storage:
         path = f"/{self.bucket}/{validate_key(key)}"
         status, data = self._request("GET", path, b"", None)
         if status != 200:
-            raise StorageError(f"读取音频失败（HTTP {status}）")
+            raise StorageError(f"读取对象失败（HTTP {status}）")
         return data
 
     def put(self, key: str, data: bytes, content_type: str) -> str:

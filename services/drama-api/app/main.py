@@ -11,13 +11,16 @@ from starlette.exceptions import HTTPException
 from app.config import load_settings
 from app.database import create_engine_for, initialize_database, make_call_logger
 from app.models.http import ErrorDetail, ErrorResponse
+from app.providers.image import build_image_provider
 from app.providers.llm.deepseek import DeepSeekProvider
 from app.providers.storage.s3 import S3Storage
 from app.providers.tts.mock import build_tts_provider
 from app.routers.health import router as health_router
+from app.routers.image import router as image_router
 from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
 from app.routers.voice import router as voice_router
+from app.services.image_tasks import ImageWorker
 from app.services.voice_tasks import VoiceWorker
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,19 @@ async def run_voice_worker(worker: VoiceWorker, stop: asyncio.Event) -> None:
                 continue
         except Exception:
             logger.exception("Voice queue database operation failed")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=1.0)
+        except TimeoutError:
+            pass
+
+
+async def run_image_worker(worker: ImageWorker, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            if await run_in_threadpool(worker.run_once):
+                continue
+        except Exception:
+            logger.exception("Image queue database operation failed")
         try:
             await asyncio.wait_for(stop.wait(), timeout=1.0)
         except TimeoutError:
@@ -55,8 +71,10 @@ def create_app() -> FastAPI:
 
         engine = create_engine_for(settings)
         stop = asyncio.Event()
-        worker_task = None
+        voice_worker_task = None
+        image_worker_task = None
         storage = None
+        image_provider = None
         try:
             app.state.engine = engine
             app.state.call_logger = make_call_logger(engine)
@@ -70,6 +88,15 @@ def create_app() -> FastAPI:
                 usd_cny_rate=float(settings.usd_cny_rate),
             )
             app.state.tts = build_tts_provider(settings.tts_provider)
+            image_provider = build_image_provider(
+                settings.image_provider,
+                gemini_api_key=settings.gemini_api_key.get_secret_value()
+                if settings.gemini_api_key
+                else None,
+                gemini_base_url=settings.gemini_base_url,
+                gemini_model=settings.gemini_image_model,
+            )
+            app.state.image_provider = image_provider
             storage = S3Storage(
                 endpoint=settings.minio_endpoint,
                 bucket=settings.minio_bucket,
@@ -78,18 +105,24 @@ def create_app() -> FastAPI:
             )
             app.state.storage = storage
             if engine.dialect.name == "postgresql":
-                worker = VoiceWorker(engine, app.state.tts, storage, app.state.call_logger)
-                worker_task = asyncio.create_task(run_voice_worker(worker, stop))
+                voice_worker = VoiceWorker(engine, app.state.tts, storage, app.state.call_logger)
+                voice_worker_task = asyncio.create_task(run_voice_worker(voice_worker, stop))
+                image_worker = ImageWorker(engine, image_provider, storage, app.state.call_logger)
+                image_worker_task = asyncio.create_task(run_image_worker(image_worker, stop))
             yield
         finally:
             stop.set()
-            if worker_task is not None:
-                await worker_task
-            if storage is not None:
+            if voice_worker_task is not None:
+                await voice_worker_task
+            if image_worker_task is not None:
+                await image_worker_task
+            if image_provider is not None and hasattr(image_provider, "close"):
+                image_provider.close()
+            if storage is not None and hasattr(storage, "close"):
                 storage.close()
             engine.dispose()
 
-    app = FastAPI(title="Drama API — M2", lifespan=lifespan)
+    app = FastAPI(title="Drama API — M3", lifespan=lifespan)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -112,4 +145,5 @@ def create_app() -> FastAPI:
     app.include_router(script_router)
     app.include_router(storyboard_router)
     app.include_router(voice_router)
+    app.include_router(image_router)
     return app

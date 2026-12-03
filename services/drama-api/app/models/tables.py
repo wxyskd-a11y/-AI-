@@ -213,6 +213,55 @@ voice_tasks = Table(
     ),
 )
 
+active_character_ref_tasks = text(
+    "task_type = 'character_refs' AND status IN ('queued', 'running')"
+)
+active_episode_shot_tasks = text("task_type = 'episode_shots' AND status IN ('queued', 'running')")
+image_tasks = Table(
+    "image_tasks",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("task_type", Text, nullable=False),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "episode_id",
+        Uuid(as_uuid=True),
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+    ),
+    Column("params", JsonType, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("result", JsonType),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("task_type IN ('character_refs', 'episode_shots')"),
+    CheckConstraint("status IN ('queued', 'running', 'completed', 'partial_failed', 'failed')"),
+    CheckConstraint(
+        "(task_type = 'character_refs' AND episode_id IS NULL) "
+        "OR (task_type = 'episode_shots' AND episode_id IS NOT NULL)"
+    ),
+    Index("ix_image_tasks_status_created", "status", "created_at"),
+    Index(
+        "uq_image_tasks_active_project_refs",
+        "project_id",
+        unique=True,
+        postgresql_where=active_character_ref_tasks,
+        sqlite_where=active_character_ref_tasks,
+    ),
+    Index(
+        "uq_image_tasks_active_episode_shots",
+        "episode_id",
+        unique=True,
+        postgresql_where=active_episode_shot_tasks,
+        sqlite_where=active_episode_shot_tasks,
+    ),
+)
+
 
 schema_migrations = Table(
     "schema_migrations",

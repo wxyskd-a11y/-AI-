@@ -35,6 +35,8 @@ jobs:
           docker compose run --rm drama-api python scripts/smoke_m1.py --pg --aspect-ratio 9:16 --target-duration-sec 120 --content-mode fan
       - name: Verify the M2 queue and read WAV objects from MinIO
         run: make smoke-m2
+      - name: Verify the M3 image queue, ref upload, and read PNG objects from MinIO
+        run: make smoke-m3
       - name: Restart API and verify repeatable bootstrap
         run: |
           docker compose restart drama-api

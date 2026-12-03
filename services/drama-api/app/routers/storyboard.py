@@ -115,6 +115,8 @@ def read_project(project_id: UUID, request: Request) -> dict:
                 "role": row["role"],
                 "personality": row["personality"],
                 "appearance_prompt": row["appearance_prompt"],
+                "ref_image_url": row["ref_image_url"],
+                "voice_id": row["voice_id"],
             }
             for row in cast
         ],
@@ -160,6 +162,7 @@ def read_episode_shots(episode_id: UUID, request: Request) -> EpisodeShotsRespon
             motion_preset=row["motion_preset"] or "static",
             tags=row["tags"] or [],
             upgrade_reason=row["upgrade_reason"],
+            image_url=row["image_url"],
             audio_url=row["audio_url"],
             duration_sec=row["duration_sec"],
             status=row["status"],
