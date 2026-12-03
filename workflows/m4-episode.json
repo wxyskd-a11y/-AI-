@@ -1,0 +1,913 @@
+{
+  "name": "AI 短剧 M1–M4 · 单集动态漫",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "drama-m4",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000001",
+      "name": "提交一集",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "04c00000-0000-4000-8000-000000000099"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? {};\nif (body.episode_id !== undefined) {\n  if (typeof body.episode_id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.episode_id)) {\n    throw new Error('episode_id 必须是 UUID');\n  }\n  return [{ json: { mode: 'existing', episode_id: body.episode_id } }];\n}\nconst number = body.episode_no ?? 1;\nconst count = body.episode_count ?? 3;\nif (!Number.isInteger(number) || !Number.isInteger(count) || number < 1 || number > count) {\n  throw new Error('episode_no 必须在 1 和 episode_count 之间');\n}\nif (typeof body.genre !== 'string' || !body.genre.trim() || typeof body.premise !== 'string' || !body.premise.trim()) {\n  throw new Error('请提供 genre 和 premise，或提供已有分镜的 episode_id');\n}\nconst outline = {genre: body.genre, premise: body.premise, episode_count: count};\nfor (const key of ['title', 'style_notes', 'aspect_ratio', 'target_duration_sec', 'content_mode']) {\n  if (body[key] !== undefined) outline[key] = body[key];\n}\nreturn [{ json: { mode: 'new', number, outline } }];"
+      },
+      "id": "04c00000-0000-4000-8000-000000000002",
+      "name": "验证输入",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5d00000-0000-4000-8000-000000000003",
+              "leftValue": "={{ $json.mode }}",
+              "rightValue": "existing",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000003",
+      "name": "使用已有分镜",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/script/outline",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.outline) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000004",
+      "name": "M1 生成大纲",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const outline = $input.first().json;\nconst number = $('验证输入').first().json.number;\nconst episode = outline.episodes.find(item => item.episode_no === number);\nif (!episode) throw new Error('大纲未返回指定剧集');\nreturn [{ json: { episode_id: episode.episode_id, project_id: outline.project_id } }];"
+      },
+      "id": "04c00000-0000-4000-8000-000000000005",
+      "name": "选择剧集",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/script/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $json.episode_id}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000006",
+      "name": "M1 生成剧本",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/storyboard/split",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $('选择剧集').first().json.episode_id}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000007",
+      "name": "M1 拆分镜头",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/image/character-refs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({project_id: $('选择剧集').first().json.project_id, overwrite: false}) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000008",
+      "name": "M3 提交定妆图",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $('验证输入').first().json;\nconst episode_id = request.mode === 'existing' ? request.episode_id : $('选择剧集').first().json.episode_id;\nreturn [{ json: { episode_id } }];"
+      },
+      "id": "04c00000-0000-4000-8000-000000000009",
+      "name": "汇合剧集",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/voice/synthesize",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000010",
+      "name": "M2 提交配音",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/image/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $('汇合剧集').first().json.episode_id, overwrite: false}) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000011",
+      "name": "M3 提交分镜生图",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3140,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/render/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $('汇合剧集').first().json.episode_id}) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000012",
+      "name": "M4 提交整集渲染",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5600,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nreturn [{ json: { episode_id: task.episode_id, task_id: task.task_id, ...task.result } }];"
+      },
+      "id": "04c00000-0000-4000-8000-000000000013",
+      "name": "输出成片链接",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://drama-api:8000/image/tasks/' + $('M3 提交定妆图').first().json.task_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000014",
+      "name": "查询定妆",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nif (!['queued', 'running', 'completed'].includes(task.status)) {\n  const failed = task.result?.failed_shots ?? task.result?.failed_characters ?? [];\n  throw new Error('定妆失败：' + task.status + ' ' + (task.error_code ?? '') + ' ' + JSON.stringify(failed));\n}\nif (task.status !== 'completed' && Date.now() - Date.parse(task.created_at) > 30 * 60 * 1000) {\n  throw new Error('定妆等待超时：' + task.task_id);\n}\nreturn $input.all();"
+      },
+      "id": "04c00000-0000-4000-8000-000000000015",
+      "name": "检查定妆",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5d00000-0000-4000-8000-000000000016",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000016",
+      "name": "定妆完成？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "04c00000-0000-4000-8000-000000000017",
+      "name": "等待定妆",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        350
+      ],
+      "webhookId": "04c00000-0000-4001-8000-000000000017"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://drama-api:8000/voice/tasks/' + $('M2 提交配音').first().json.task_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000018",
+      "name": "查询配音",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nif (!['queued', 'running', 'completed'].includes(task.status)) {\n  const failed = task.result?.failed_shots ?? task.result?.failed_characters ?? [];\n  throw new Error('配音失败：' + task.status + ' ' + (task.error_code ?? '') + ' ' + JSON.stringify(failed));\n}\nif (task.status !== 'completed' && Date.now() - Date.parse(task.created_at) > 30 * 60 * 1000) {\n  throw new Error('配音等待超时：' + task.task_id);\n}\nreturn $input.all();"
+      },
+      "id": "04c00000-0000-4000-8000-000000000019",
+      "name": "检查配音",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3580,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5d00000-0000-4000-8000-000000000020",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000020",
+      "name": "配音完成？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "04c00000-0000-4000-8000-000000000021",
+      "name": "等待配音",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3800,
+        150
+      ],
+      "webhookId": "04c00000-0000-4001-8000-000000000021"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://drama-api:8000/image/tasks/' + $('M3 提交分镜生图').first().json.task_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000022",
+      "name": "查询分镜图",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nif (!['queued', 'running', 'completed'].includes(task.status)) {\n  const failed = task.result?.failed_shots ?? task.result?.failed_characters ?? [];\n  throw new Error('分镜图失败：' + task.status + ' ' + (task.error_code ?? '') + ' ' + JSON.stringify(failed));\n}\nif (task.status !== 'completed' && Date.now() - Date.parse(task.created_at) > 30 * 60 * 1000) {\n  throw new Error('分镜图等待超时：' + task.task_id);\n}\nreturn $input.all();"
+      },
+      "id": "04c00000-0000-4000-8000-000000000023",
+      "name": "检查分镜图",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5d00000-0000-4000-8000-000000000024",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000024",
+      "name": "分镜图完成？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "04c00000-0000-4000-8000-000000000025",
+      "name": "等待分镜图",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4920,
+        150
+      ],
+      "webhookId": "04c00000-0000-4001-8000-000000000025"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://drama-api:8000/render/tasks/' + $('M4 提交整集渲染').first().json.task_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "04c00000-0000-4000-8000-000000000026",
+      "name": "查询渲染",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5820,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nif (!['queued', 'running', 'completed'].includes(task.status)) {\n  const failed = task.result?.failed_shots ?? task.result?.failed_characters ?? [];\n  throw new Error('渲染失败：' + task.status + ' ' + (task.error_code ?? '') + ' ' + JSON.stringify(failed));\n}\nif (task.status !== 'completed' && Date.now() - Date.parse(task.created_at) > 30 * 60 * 1000) {\n  throw new Error('渲染等待超时：' + task.task_id);\n}\nreturn $input.all();"
+      },
+      "id": "04c00000-0000-4000-8000-000000000027",
+      "name": "检查渲染",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6040,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e5d00000-0000-4000-8000-000000000028",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4000-8000-000000000028",
+      "name": "渲染完成？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "04c00000-0000-4000-8000-000000000029",
+      "name": "等待渲染",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        6260,
+        150
+      ],
+      "webhookId": "04c00000-0000-4001-8000-000000000029"
+    }
+  ],
+  "connections": {
+    "提交一集": {
+      "main": [
+        [
+          {
+            "node": "验证输入",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "验证输入": {
+      "main": [
+        [
+          {
+            "node": "使用已有分镜",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "使用已有分镜": {
+      "main": [
+        [
+          {
+            "node": "汇合剧集",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M1 生成大纲",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M1 生成大纲": {
+      "main": [
+        [
+          {
+            "node": "选择剧集",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "选择剧集": {
+      "main": [
+        [
+          {
+            "node": "M1 生成剧本",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M1 生成剧本": {
+      "main": [
+        [
+          {
+            "node": "M1 拆分镜头",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M1 拆分镜头": {
+      "main": [
+        [
+          {
+            "node": "M3 提交定妆图",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M3 提交定妆图": {
+      "main": [
+        [
+          {
+            "node": "查询定妆",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询定妆": {
+      "main": [
+        [
+          {
+            "node": "检查定妆",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查定妆": {
+      "main": [
+        [
+          {
+            "node": "定妆完成？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "定妆完成？": {
+      "main": [
+        [
+          {
+            "node": "汇合剧集",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待定妆",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待定妆": {
+      "main": [
+        [
+          {
+            "node": "查询定妆",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "汇合剧集": {
+      "main": [
+        [
+          {
+            "node": "M2 提交配音",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M2 提交配音": {
+      "main": [
+        [
+          {
+            "node": "M3 提交分镜生图",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M3 提交分镜生图": {
+      "main": [
+        [
+          {
+            "node": "查询配音",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询配音": {
+      "main": [
+        [
+          {
+            "node": "检查配音",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查配音": {
+      "main": [
+        [
+          {
+            "node": "配音完成？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "配音完成？": {
+      "main": [
+        [
+          {
+            "node": "查询分镜图",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待配音",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待配音": {
+      "main": [
+        [
+          {
+            "node": "查询配音",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询分镜图": {
+      "main": [
+        [
+          {
+            "node": "检查分镜图",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查分镜图": {
+      "main": [
+        [
+          {
+            "node": "分镜图完成？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "分镜图完成？": {
+      "main": [
+        [
+          {
+            "node": "M4 提交整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待分镜图",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待分镜图": {
+      "main": [
+        [
+          {
+            "node": "查询分镜图",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "M4 提交整集渲染": {
+      "main": [
+        [
+          {
+            "node": "查询渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询渲染": {
+      "main": [
+        [
+          {
+            "node": "检查渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "检查渲染": {
+      "main": [
+        [
+          {
+            "node": "渲染完成？",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "渲染完成？": {
+      "main": [
+        [
+          {
+            "node": "输出成片链接",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待渲染": {
+      "main": [
+        [
+          {
+            "node": "查询渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "executionTimeout": 7200
+  },
+  "pinData": {},
+  "tags": []
+}

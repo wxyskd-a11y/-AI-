@@ -1,4 +1,4 @@
-# AI 短剧 · M1 剧本与分镜 · M2 配音 · M3 角色定妆与分镜生图
+# AI 短剧 · 从剧本、分镜到动态漫成片
 
 M1 在 M0 的基础设施之上接入 DeepSeek，把「一句设定」变成可直接渲染的分镜表：
 剧名与分集大纲、单集剧本（场景 + 对白 + 动作）、镜头表（景别、运镜、画面提示词、对白、重要性）。
@@ -145,7 +145,7 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 ## M3：角色参考图与分镜生图（支持二创画风与角色一致性）
 
 M3 在 M1/M2 之上接入角色定妆参考图与分镜静图生成，产物上传 MinIO，数据库只存 `s3://` URL。
-**不含 FFmpeg 运镜合成、字幕烧录与 AI 视频生成（留待 M4）。**
+FFmpeg 运镜和字幕烧录由 M4 负责，M3 只生成静态画面。
 默认使用离线 `mock` 生图器（标准库生成确定性 PNG，画幅严格匹配 `16:9`/`9:16`，不联网、零费用）；
 设置 `IMAGE_PROVIDER=gemini` 与 `GEMINI_API_KEY` 后可切换至 Gemini 原生生图接口（支持多参考图输入）。
 
@@ -182,6 +182,45 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 - 对象键：`projects/<项目>/characters/<角色>/ref.<ext>` 与 `projects/<项目>/episodes/<集号>/images/shot_<镜号>.png`；资产记录写入 `assets`（`character_ref` / `shot_image`），调用与费用估算写入 `llm_calls`。
 - 异步任务由独立 `image_tasks` 表（迁移 `0005_image_tasks.sql`）与独立 Postgres advisory lock worker 驱动，可与 M2 配音任务并行执行；`shots.status` 推进到 `image_done`（不回退 `rendered`），且保留 M2 写入的 `audio_url`、`duration_sec` 与 `cost`。
 - 启动 Compose 后可运行 `make smoke-m3` 离线验收全流程并从 MinIO 读回校验 PNG 宽高比。
+
+## M4：动态漫成片
+
+M4 使用 M2 的配音和句级时间轴、M3 的静态分镜，输出带烧录字幕的 MP4，另存一份 UTF-8 SRT。
+项目画幅为 `16:9` 时输出 1280×720，`9:16` 时输出 720×1280，统一 24 fps、H.264/AAC。
+`render_mode=ai_video` 的镜头在 M4 仍按静图和运镜处理。暂不接入 AI 视频、背景音乐或发布。
+
+```bash
+# 启动后，确认这集已完成配音与生图，再提交渲染
+make up
+curl -X POST http://localhost:8000/render/episode \
+  -H 'Content-Type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+
+# 用提交时返回的 task_id 查询。completed 时 result 有 video_url 和 subtitle_url
+curl 'http://localhost:8000/render/tasks/<TASK_ID>'
+```
+
+MP4 和 SRT 都存入私有 MinIO。用本机 MinIO 控制台（默认 `http://localhost:9001`）
+打开返回的 `s3://桶/键` 所对应的桶和对象并下载。每次渲染按任务 ID 建目录，可保留历史成片。
+
+在 n8n 导入 [workflows/m4-episode.json](workflows/m4-episode.json)，发布工作流后调用
+Compose 内网相连的本机 webhook。它会立即确认收到请求，最终任务和对象地址可在 n8n 执行记录查看。
+不需要把 webhook 暴露到公网。
+
+```bash
+# 从一句设定做到成片；完整路径需要已配置的 M1 文本模型
+curl -X POST http://localhost:5678/webhook/drama-m4 \
+  -H 'Content-Type: application/json' \
+  -d '{"genre":"科幻","premise":"修理工收到一条来自明天的求救录音","aspect_ratio":"9:16","episode_no":1}'
+
+# 或传入已有分镜的剧集，直接从配音和分镜生图进入渲染
+curl -X POST http://localhost:5678/webhook/drama-m4 \
+  -H 'Content-Type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>"}'
+```
+
+`make smoke-m4` 使用离线剧本样本、mock 配音和生图，实测 Postgres、FFmpeg、MinIO 的完整成片链路。
+它会把产物留在本地测试环境。Docker 镜像安装 FFmpeg 和 Noto Sans CJK 中文字体，Python 依赖不变。
 
 ## 在 GitHub 上使用
 

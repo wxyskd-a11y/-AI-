@@ -37,6 +37,12 @@ jobs:
         run: make smoke-m2
       - name: Verify the M3 image queue, ref upload, and read PNG objects from MinIO
         run: make smoke-m3
+      - name: Render M4 and read the MP4 and SRT from MinIO
+        run: make smoke-m4
+      - name: Import the M4 n8n workflow
+        run: |
+          docker compose cp workflows/m4-episode.json n8n:/tmp/m4-episode.json
+          docker compose exec -T n8n n8n import:workflow --input=/tmp/m4-episode.json
       - name: Restart API and verify repeatable bootstrap
         run: |
           docker compose restart drama-api

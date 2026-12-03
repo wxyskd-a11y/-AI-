@@ -16,6 +16,7 @@ from app.models.script import (
 )
 from app.providers.llm.base import LLMExhaustedError
 from app.services import script_service, storyboard_service
+from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
 
 router = APIRouter(tags=["storyboard"])
@@ -36,6 +37,7 @@ def _provider(request: Request):
     responses={
         400: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
     },
 )
@@ -48,6 +50,8 @@ def split_storyboard(payload: EpisodeIdRequest, request: Request) -> StoryboardR
         raise HTTPException(
             status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
         ) from exc
+    except EpisodeBusy as exc:
+        raise HTTPException(409, detail={"code": "EPISODE_BUSY", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)}

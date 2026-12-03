@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Protocol
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,35 +18,28 @@ from app.providers.storage.s3 import S3Storage
 from app.providers.tts.mock import build_tts_provider
 from app.routers.health import router as health_router
 from app.routers.image import router as image_router
+from app.routers.render import router as render_router
 from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
 from app.routers.voice import router as voice_router
 from app.services.image_tasks import ImageWorker
+from app.services.render_tasks import RenderWorker
 from app.services.voice_tasks import VoiceWorker
 
 logger = logging.getLogger(__name__)
 
 
-async def run_voice_worker(worker: VoiceWorker, stop: asyncio.Event) -> None:
+class QueueWorker(Protocol):
+    def run_once(self) -> bool: ...
+
+
+async def run_worker(worker: QueueWorker, stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
             if await run_in_threadpool(worker.run_once):
                 continue
         except Exception:
-            logger.exception("Voice queue database operation failed")
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=1.0)
-        except TimeoutError:
-            pass
-
-
-async def run_image_worker(worker: ImageWorker, stop: asyncio.Event) -> None:
-    while not stop.is_set():
-        try:
-            if await run_in_threadpool(worker.run_once):
-                continue
-        except Exception:
-            logger.exception("Image queue database operation failed")
+            logger.exception("%s queue operation failed", type(worker).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=1.0)
         except TimeoutError:
@@ -71,8 +65,7 @@ def create_app() -> FastAPI:
 
         engine = create_engine_for(settings)
         stop = asyncio.Event()
-        voice_worker_task = None
-        image_worker_task = None
+        tasks: list[asyncio.Task[None]] = []
         storage = None
         image_provider = None
         try:
@@ -105,24 +98,23 @@ def create_app() -> FastAPI:
             )
             app.state.storage = storage
             if engine.dialect.name == "postgresql":
-                voice_worker = VoiceWorker(engine, app.state.tts, storage, app.state.call_logger)
-                voice_worker_task = asyncio.create_task(run_voice_worker(voice_worker, stop))
-                image_worker = ImageWorker(engine, image_provider, storage, app.state.call_logger)
-                image_worker_task = asyncio.create_task(run_image_worker(image_worker, stop))
+                for worker in (
+                    VoiceWorker(engine, app.state.tts, storage, app.state.call_logger),
+                    ImageWorker(engine, image_provider, storage, app.state.call_logger),
+                    RenderWorker(engine, storage),
+                ):
+                    tasks.append(asyncio.create_task(run_worker(worker, stop)))
             yield
         finally:
             stop.set()
-            if voice_worker_task is not None:
-                await voice_worker_task
-            if image_worker_task is not None:
-                await image_worker_task
+            await asyncio.gather(*tasks)
             if image_provider is not None and hasattr(image_provider, "close"):
                 image_provider.close()
             if storage is not None and hasattr(storage, "close"):
                 storage.close()
             engine.dispose()
 
-    app = FastAPI(title="Drama API — M3", lifespan=lifespan)
+    app = FastAPI(title="Drama API — M4", lifespan=lifespan)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -146,4 +138,5 @@ def create_app() -> FastAPI:
     app.include_router(storyboard_router)
     app.include_router(voice_router)
     app.include_router(image_router)
+    app.include_router(render_router)
     return app

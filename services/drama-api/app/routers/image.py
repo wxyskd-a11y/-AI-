@@ -16,6 +16,7 @@ from app.models.image import (
 )
 from app.providers.storage.base import StorageError
 from app.services import image_service, image_tasks
+from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
 
 router = APIRouter(tags=["image"])
@@ -93,7 +94,7 @@ def generate_character_refs(
     response_model=ImageTaskResponse,
     status_code=202,
     summary="异步为一集分镜生成静态画面并上传对象存储",
-    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+    responses={code: {"model": ErrorResponse} for code in (400, 404, 409)},
 )
 def generate_episode_images(
     payload: EpisodeImageGenerateRequest, request: Request, response: Response
@@ -105,6 +106,8 @@ def generate_episode_images(
             shot_nos=payload.shot_nos,
             overwrite=payload.overwrite,
         )
+    except EpisodeBusy as exc:
+        raise HTTPException(409, detail={"code": "EPISODE_BUSY", "message": str(exc)}) from exc
     except (NotFound, ValueError) as exc:
         raise _http_error(exc) from exc
     response.headers["Location"] = f"/image/tasks/{task.task_id}"

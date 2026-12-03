@@ -263,6 +263,33 @@ image_tasks = Table(
 )
 
 
+render_tasks = Table(
+    "render_tasks",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "episode_id",
+        Uuid(as_uuid=True),
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("status", Text, nullable=False),
+    Column("result", JsonType),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')"),
+    Index("ix_render_tasks_status_created", "status", "created_at"),
+    Index(
+        "uq_render_tasks_active_episode",
+        "episode_id",
+        unique=True,
+        postgresql_where=active_voice_tasks,
+        sqlite_where=active_voice_tasks,
+    ),
+)
+
+
 schema_migrations = Table(
     "schema_migrations",
     metadata,

@@ -410,3 +410,58 @@ FFmpeg 运镜、字幕烧录、单集成片导出、AI 视频生成与预算硬�
 - `make test` 覆盖图片编解码、`MockImageProvider`、`GeminiImageProvider`（`httpx.MockTransport`）、Prompt 组装器、立绘上传与覆盖清理、异步队列与崩溃恢复、M2+M3 互操作性及完整 HTTP 路由。
 - `make smoke-m3`（及 CI）在真实 Postgres + MinIO 上使用 `content_mode="fan"` 与 `16:9` 跑通立绘上传、缺失角色定妆生成、整集分镜生图及 MinIO PNG 读回校验。
 - 假设与限制：默认 `IMAGE_PROVIDER=mock` 不联网也不产生真实费用；真实 Gemini 出图质量与账单需在具备 `GEMINI_API_KEY` 环境下设 `IMAGE_PROVIDER=gemini` 另行实测。
+
+---
+
+# M4：FFmpeg 动态漫、字幕与成片编排
+
+## 范围与默认值
+
+以已生成的 M1 分镜、M2 WAV 和句级时间轴、M3 图片为输入。输出一集 MP4 和独立 SRT。
+画幅沿用项目配置，16:9 为 1280×720，9:16 为 720×1280，24 fps，H.264 视频和 48 kHz 单声道 AAC。
+所有镜头使用静图，支持 M1 的八种 `motion_preset`。标为 AI 视频的镜头也使用静图运镜。
+不接入真实 AI 视频、背景音乐、音效或发布功能。实际片长取镜头时长之和，不强行拉伸到 M1 目标片长。
+
+## HTTP 契约
+
+| 接口 | 输入 | 结果 |
+| --- | --- | --- |
+| `POST /render/episode` | `episode_id` | HTTP 202、`task_id`、状态、`Location` |
+| `GET /render/tasks/{task_id}` | 任务 UUID | HTTP 200，状态、最近更新时间、结果或错误码 |
+
+结果包含 `video_url`、`subtitle_url`、`width`、`height`、`fps`、`duration_sec`、
+`shot_count`、`subtitle_count`。缺少分镜、图片、有台词却无配音或缺失 M2 时间轴返回
+400 `RENDER_INPUT_NOT_READY`。剧集或任务不存在返回 404；输入结构非法返回 422。
+有活跃配音或生图任务时渲染返回 409 `EPISODE_BUSY`。渲染排队及执行期间，
+该集的重新拆分镜、配音和分镜生图也返回 409。
+
+## 渲染和持久化
+
+- `0006_render_tasks.sql` 新增任务表，同一集有且仅有一个活跃任务，重复提交复用任务 ID。
+  单独的 Postgres 锁驱动 M4 worker。意外退出时，遗留运行中任务标为
+  `RENDER_INTERRUPTED`，排队任务保留。用户可提交新任务重试。
+- 镜头按 `shot_no` 顺序拼接，缩放裁剪后应用推、拉、平移、摇移、抖动或静止。
+  镜头时长向上对齐到输出帧，至少覆盖现有音频。无声镜头使用静音，缺少时长时默认 4 秒。
+- 句级时间来自 M2 `shot_audio.meta_json.segments`。每个镜头在本地 FFmpeg 用 ASS 烧录字幕，
+  再按全片帧偏移生成 SRT。逐镜头音频重采样并补静音到精确帧长，合并后一次编码为 AAC。
+- 上传 MP4 和 SRT 都成功后，事务写入 `episode_video`、`episode_subtitle` 资产与任务结果，
+  并将剧集和镜头标记为 `rendered`。数据库只存 URL 和元数据。失败保留原始镜头和既有成片。
+  每个任务使用单独的对象路径；如果上传或最终数据库提交中断，可能留下未登记对象。
+- 默认限制单集 240 镜或 900 秒、输出 MP4 256 MiB。采用本地临时目录和固定 FFmpeg 参数，
+  单条命令最长 180 秒，渲染阶段在镜头边界检查 25 分钟总预算。
+- 依赖理由：容器添加 FFmpeg（H.264/AAC 编码、运镜、叠字幕）和 Noto Sans CJK（中文字幕字形）。
+  Python 层沿用已锁定依赖，无新增包。
+
+## n8n 与验收
+
+- `workflows/m4-episode.json` 支持一句设定从 M1 开始，也支持传已有分镜的 `episode_id`。
+  新项目先生成剧本、镜头和角色参考图，再提交 M2 配音和 M3 生图。两个 worker 可并行执行。
+  轮询成功后才提交成片；上游部分失败、全部失败或超时会停止并记录在本次执行。
+- `make test` 包含任务去重、错误码、输入保护和失败恢复，以及本机可用 FFmpeg 时的双画幅、
+  八种运镜、帧长、音轨和字幕烧录测试。
+- `make smoke-m4` 在容器中用样本文本和 mock 媒体运行真实 FFmpeg，经 Postgres 异步任务渲染，
+  从 MinIO 读回 MP4 和 SRT，并用 ffprobe 核对编码与片长。CI 包含该步骤和 n8n 导入检查。
+
+本地验收：240 项测试通过，Ruff 与依赖锁检查通过。使用 M1 fixture、M2/M3 mock 和真实 FFmpeg
+完成一次 SQLite 与内存对象存储的全链路演练。竖屏样片为 2 镜、7.042 秒，MP4 为 H.264/AAC。
+n8n 工作流已通过 JSON、节点连接、输入与错误分支的本地检查。容器验收及实际 n8n 导入待运行。

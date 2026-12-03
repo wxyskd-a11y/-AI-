@@ -1,0 +1,360 @@
+"""Prepare, run and publish M4 episode renders."""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import UUID, uuid4
+
+from sqlalchemy import Connection, Engine, select, update
+
+from app.models.render import RenderResult, RenderTaskResponse
+from app.models.tables import (
+    assets,
+    episodes,
+    image_tasks,
+    projects,
+    render_tasks,
+    shots,
+    utcnow,
+    voice_tasks,
+)
+from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
+from app.services.media_coordination import ACTIVE, EpisodeBusy, worker_lock
+from app.services.render_media import (
+    FPS,
+    SIZES,
+    Caption,
+    RenderError,
+    RenderShot,
+    frame_count,
+    render_files,
+)
+from app.services.script_service import NotFound
+
+logger = logging.getLogger(__name__)
+MAX_SHOTS = 240
+MAX_SECONDS = 900
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_AUDIO_BYTES = 32 * 1024 * 1024
+WORKER_LOCK = 730004
+
+
+@dataclass(frozen=True)
+class RenderInput:
+    project_id: UUID
+    episode_no: int
+    aspect: str
+    shot_ids: list[UUID]
+    timeline: list[RenderShot]
+
+
+def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
+    episode = connection.execute(
+        select(episodes.c.episode_no, episodes.c.project_id, projects.c.aspect_ratio)
+        .join(projects, projects.c.id == episodes.c.project_id)
+        .where(episodes.c.id == episode_id)
+    ).one_or_none()
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    rows = (
+        connection.execute(
+            select(shots)
+            .where(shots.c.episode_id == episode_id)
+            .order_by(shots.c.shot_no)
+            .limit(MAX_SHOTS + 1)
+        )
+        .mappings()
+        .all()
+    )
+    if not rows:
+        raise ValueError("该集没有分镜，请先生成分镜")
+    if len(rows) > MAX_SHOTS:
+        raise ValueError(f"单集渲染最多支持 {MAX_SHOTS} 个镜头")
+    missing = [
+        row["shot_no"]
+        for row in rows
+        if not row["image_url"]
+        or (
+            not row["audio_url"]
+            and (
+                (row["narration"] or "").strip()
+                or any((line.get("text") or "").strip() for line in row["dialogue_json"] or [])
+            )
+        )
+    ]
+    if missing:
+        numbers = "、".join(map(str, missing))
+        raise ValueError(f"镜头缺少图片或有台词但无配音：{numbers}")
+
+    spoken_urls = {row["audio_url"] for row in rows if row["audio_url"]}
+    metadata = (
+        connection.execute(
+            select(assets.c.url, assets.c.meta_json)
+            .where(
+                assets.c.project_id == episode.project_id,
+                assets.c.kind == "shot_audio",
+                assets.c.url.in_(spoken_urls),
+            )
+            .order_by(assets.c.updated_at, assets.c.id)
+        ).all()
+        if spoken_urls
+        else []
+    )
+    by_url = {item.url: item.meta_json for item in metadata}
+    timeline: list[RenderShot] = []
+    for row in rows:
+        number = row["shot_no"]
+        seconds = float(row["duration_sec"] or 4)
+        cues: list[Caption] = []
+        if row["audio_url"]:
+            meta = by_url.get(row["audio_url"])
+            if (
+                not meta
+                or meta.get("episode_id") != str(episode_id)
+                or meta.get("shot_no") != number
+                or not meta.get("segments")
+            ):
+                raise ValueError(f"镜头 {number} 缺少 M2 字幕时间轴，请重新配音")
+            try:
+                audio_seconds = float(meta["audio_duration_sec"])
+                if not math.isfinite(audio_seconds) or audio_seconds <= 0:
+                    raise ValueError
+                seconds = max(seconds, audio_seconds)
+                for segment in meta["segments"]:
+                    start, end = float(segment["start"]), float(segment["end"])
+                    spoken = segment["text"].strip()
+                    if not (0 <= start < end <= audio_seconds + 0.001) or not spoken:
+                        raise ValueError
+                    cues.append(Caption(start, end, spoken))
+                if any(
+                    first.end > second.start for first, second in zip(cues, cues[1:], strict=False)
+                ):
+                    raise ValueError
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"镜头 {number} 的字幕时间轴无效，请重新配音") from exc
+        if not math.isfinite(seconds) or not 0 < seconds <= MAX_SECONDS:
+            raise ValueError(f"镜头 {number} 的时长超出渲染范围")
+        timeline.append(
+            RenderShot(
+                number,
+                frame_count(seconds),
+                row["motion_preset"] or "static",
+                row["image_url"],
+                row["audio_url"],
+                tuple(cues),
+            )
+        )
+    if sum(item.frames for item in timeline) > MAX_SECONDS * FPS:
+        raise ValueError(f"单集实际时长不能超过 {MAX_SECONDS} 秒")
+    return RenderInput(
+        episode.project_id,
+        episode.episode_no,
+        episode.aspect_ratio,
+        [row["id"] for row in rows],
+        timeline,
+    )
+
+
+def submit(engine: Engine, episode_id: UUID) -> RenderTaskResponse:
+    with engine.begin() as connection:
+        episode = connection.execute(
+            select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
+        ).scalar_one_or_none()
+        if episode is None:
+            raise NotFound(f"剧集不存在：{episode_id}")
+        active = (
+            connection.execute(
+                select(render_tasks).where(
+                    render_tasks.c.episode_id == episode_id, render_tasks.c.status.in_(ACTIVE)
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if active is not None:
+            return RenderTaskResponse.model_validate(active)
+        for table in (voice_tasks, image_tasks):
+            if (
+                connection.execute(
+                    select(table.c.id)
+                    .where(table.c.episode_id == episode_id, table.c.status.in_(ACTIVE))
+                    .limit(1)
+                ).scalar_one_or_none()
+                is not None
+            ):
+                raise EpisodeBusy("请等待本集配音和生图任务完成后再渲染")
+        _read_timeline(connection, episode_id)
+        now = utcnow()
+        row = (
+            connection.execute(
+                render_tasks.insert()
+                .values(
+                    id=uuid4(),
+                    episode_id=episode_id,
+                    status="queued",
+                    created_at=now,
+                    updated_at=now,
+                )
+                .returning(render_tasks)
+            )
+            .mappings()
+            .one()
+        )
+        return RenderTaskResponse.model_validate(row)
+
+
+def get(engine: Engine, task_id: UUID) -> RenderTaskResponse:
+    with engine.connect() as connection:
+        row = (
+            connection.execute(select(render_tasks).where(render_tasks.c.id == task_id))
+            .mappings()
+            .one_or_none()
+        )
+    if row is None:
+        raise NotFound(f"渲染任务不存在：{task_id}")
+    return RenderTaskResponse.model_validate(row)
+
+
+class RenderWorker:
+    def __init__(
+        self,
+        engine: Engine,
+        storage: ObjectStorage,
+        renderer: Callable = render_files,
+    ):
+        self.engine = engine
+        self.storage = storage
+        self.renderer = renderer
+
+    def _read_asset(self, url: str) -> bytes:
+        _, key = parse_s3_url(url)
+        if self.storage.url_for(key) != url:
+            raise StorageError("镜头产物不在当前配置的桶中")
+        data = self.storage.read(key)
+        limit = MAX_AUDIO_BYTES if key.lower().endswith(".wav") else MAX_IMAGE_BYTES
+        if not data or len(data) > limit:
+            raise RenderError("INVALID_RENDER_MEDIA")
+        return data
+
+    def _render(self, task_id: UUID, episode_id: UUID) -> tuple[RenderInput, RenderResult]:
+        with self.engine.connect() as connection:
+            source = _read_timeline(connection, episode_id)
+        prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
+        with TemporaryDirectory(prefix="drama-render-") as workdir:
+            video, srt, cue_count = self.renderer(
+                Path(workdir), source.timeline, source.aspect, self._read_asset
+            )
+            subtitle_url = self.storage.put(f"{prefix}/episode.srt", srt.read_bytes(), "text/plain")
+            video_url = self.storage.put(f"{prefix}/episode.mp4", video.read_bytes(), "video/mp4")
+        width, height = SIZES[source.aspect]
+        return source, RenderResult(
+            video_url=video_url,
+            subtitle_url=subtitle_url,
+            width=width,
+            height=height,
+            fps=FPS,
+            duration_sec=round(sum(item.frames for item in source.timeline) / FPS, 3),
+            shot_count=len(source.timeline),
+            subtitle_count=cue_count,
+        )
+
+    def run_once(self) -> bool:
+        with worker_lock(self.engine, WORKER_LOCK) as acquired:
+            if not acquired:
+                return False
+            with self.engine.begin() as connection:
+                connection.execute(
+                    update(render_tasks)
+                    .where(render_tasks.c.status == "running")
+                    .values(status="failed", error_code="RENDER_INTERRUPTED", updated_at=utcnow())
+                )
+                task_id = connection.execute(
+                    select(render_tasks.c.id)
+                    .where(render_tasks.c.status == "queued")
+                    .order_by(render_tasks.c.created_at, render_tasks.c.id)
+                    .limit(1)
+                ).scalar_one_or_none()
+                if task_id is None:
+                    return False
+                episode_id = connection.execute(
+                    update(render_tasks)
+                    .where(render_tasks.c.id == task_id)
+                    .values(status="running", updated_at=utcnow())
+                    .returning(render_tasks.c.episode_id)
+                ).scalar_one_or_none()
+                if episode_id is None:
+                    return True
+            try:
+                source, result = self._render(task_id, episode_id)
+                self._publish(task_id, episode_id, source, result)
+            except Exception as exc:
+                if isinstance(exc, RenderError):
+                    code = exc.code
+                elif isinstance(exc, StorageError):
+                    code = "RENDER_STORAGE_ERROR"
+                elif isinstance(exc, NotFound | ValueError):
+                    code = "INVALID_RENDER_MEDIA"
+                else:
+                    code = "RENDER_FAILED"
+                logger.exception("Render task %s failed", task_id)
+                with self.engine.begin() as connection:
+                    connection.execute(
+                        update(render_tasks)
+                        .where(render_tasks.c.id == task_id)
+                        .values(status="failed", error_code=code, updated_at=utcnow())
+                    )
+            return True
+
+    def _publish(
+        self, task_id: UUID, episode_id: UUID, source: RenderInput, result: RenderResult
+    ) -> None:
+        stamp = utcnow()
+        result_data = result.model_dump(mode="json")
+        with self.engine.begin() as connection:
+            episode = connection.execute(
+                select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
+            ).scalar_one_or_none()
+            if episode is None:
+                raise NotFound("剧集已删除")
+            connection.execute(
+                assets.insert(),
+                [
+                    {
+                        "id": uuid4(),
+                        "project_id": source.project_id,
+                        "kind": kind,
+                        "url": url,
+                        "meta_json": {
+                            "episode_id": str(episode_id),
+                            "task_id": str(task_id),
+                            "duration_sec": result.duration_sec,
+                        },
+                        "created_at": stamp,
+                        "updated_at": stamp,
+                    }
+                    for kind, url in (
+                        ("episode_video", result.video_url),
+                        ("episode_subtitle", result.subtitle_url),
+                    )
+                ],
+            )
+            connection.execute(
+                update(shots)
+                .where(shots.c.id.in_(source.shot_ids))
+                .values(status="rendered", updated_at=stamp)
+            )
+            connection.execute(
+                update(episodes)
+                .where(episodes.c.id == episode_id)
+                .values(status="rendered", updated_at=stamp)
+            )
+            connection.execute(
+                update(render_tasks)
+                .where(render_tasks.c.id == task_id)
+                .values(status="completed", result=result_data, updated_at=stamp)
+            )
