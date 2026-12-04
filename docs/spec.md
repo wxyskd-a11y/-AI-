@@ -346,7 +346,10 @@ M2 为 M1 已生成的分镜配音，上传私有 MinIO，并回写镜头时长�
 - `make test` 覆盖音色分配、拼接时间、SigV4、任务提交与查询、失败状态和恢复。外部调用使用 mock。
 - `make smoke-m2` 需要运行中的 Compose，使用离线剧本数据与 mock 配音，实测 Postgres 排队、
   HTTP 查询、计费记录、MinIO 上传和 WAV 读回。GitHub Actions 会运行此检查。
-- 没有新增第三方依赖。画幅、每集目标时长的含义沿用 M1，配音时长由实际音频和留白规则计算。
+- 后续补充真实免费人声适配器（`app/providers/tts/edge.py`，`TTS_PROVIDER=edge`）：
+  - 新增依赖理由：`edge-tts`（`7.4.2`），提供免费的 Microsoft Edge 中文神经语音流，免 API Key、零计费，适合个人二创动态漫。
+  - 2026-12-04 通过 `edge-tts --list-voices` 实测核对并内置 8 个中文音色（优先自动分配 6 个标准普通话音色：`zh-CN-XiaoxiaoNeural`、`zh-CN-YunxiNeural`、`zh-CN-XiaoyiNeural`、`zh-CN-YunjianNeural`、`zh-CN-YunxiaNeural`、`zh-CN-YunyangNeural`（默认旁白），另含 `zh-CN-shaanxi-XiaoniNeural`、`zh-CN-liaoning-XiaobeiNeural` 供手动覆盖）。
+  - 支持常见中文情绪标签映射微调 `rate`/`pitch`，并通过容器内 FFmpeg 将 MP3 转为 16 位单声道 24 kHz PCM WAV，与 `concat_wav` 和 M4 无缝兼容；单元测试全量 mock，不依赖外网，`.env.example` 默认仍保持 `TTS_PROVIDER=mock`。
 
 ---
 
@@ -513,4 +516,9 @@ M5 以 M3 定稿分镜图为首帧，为 M1 指定的 `high` 且 `ai_video` 镜�
 
 本地验收：246 项 pytest 测试、Ruff 规则和格式、依赖锁检查通过。离线 smoke 生成 17.375 秒
 的竖屏样片，五个镜头中仅一镜使用 mock 短片。另验证了短片损坏时整集仍能用静图完成。
-n8n 的可选分支、失败回退和图连通性已静态检查，实际容器导入尚未运行。
+n8n 的可选分支、失败回退和图连通性已静态检查。
+
+2026-12-04 本机 Docker 容器验收（提交 `0a7e5c8`）：四服务健康启动、Ruff 与 246 项容器内测试、
+3 项真实 Postgres 集成测试（11 张表、6 条迁移 `0002`～`0007`）、`smoke_m4.py`（2 镜 7.042 秒）、
+`smoke_m5.py`（5 镜含 1 镜视频 17.375 秒）、`workflows/m4-episode.json` 实际导入 `n8n` 容器、
+以及 `drama-api` 重启幂等检查全部通过。

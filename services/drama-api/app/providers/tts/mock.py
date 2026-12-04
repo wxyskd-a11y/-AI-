@@ -63,9 +63,14 @@ class MockTTSProvider:
 
 def build_tts_provider(name: str):
     """Select an adapter by the ``TTS_PROVIDER`` setting."""
-    if name == "mock":
+    normalized = name.strip().lower()
+    if normalized == "mock":
         return MockTTSProvider()
-    raise ValueError(f"不支持的 TTS_PROVIDER：{name}（目前只有 mock）")
+    if normalized == "edge":
+        from app.providers.tts.edge import EdgeTTSProvider
+
+        return EdgeTTSProvider()
+    raise ValueError(f"不支持的 TTS_PROVIDER：{name}（可选 mock / edge）")
 
 
 __all__ = ["MockTTSProvider", "build_tts_provider"]

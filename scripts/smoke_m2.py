@@ -40,9 +40,10 @@ def main() -> int:
     if os.environ.get("RUN_M2_SMOKE") != "1":
         print("Set RUN_M2_SMOKE=1 to enable the live Postgres/MinIO check.", file=sys.stderr)
         return 2
+    live = os.environ.get("RUN_LIVE") == "1"
     settings = load_settings()
-    if settings.tts_provider != "mock":
-        raise RuntimeError("M2 smoke requires TTS_PROVIDER=mock.")
+    if not live and settings.tts_provider != "mock":
+        raise RuntimeError("M2 smoke requires TTS_PROVIDER=mock (or set RUN_LIVE=1).")
     engine = create_engine_for(settings)
     storage = S3Storage(
         endpoint=settings.minio_endpoint,

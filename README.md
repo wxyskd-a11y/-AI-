@@ -99,9 +99,10 @@ PostgreSQL smoke 会保留新生成的数据，不会清空已有项目。
 
 ## M2：配音与对象存储
 
-M2 在 M1 的分镜表上为每个镜头生成配音，音频上传到 MinIO，数据库只存 URL。**不含生图、视频合成、
-FFmpeg 运镜、字幕烧录。** 默认只提供离线 `mock` 配音适配器（确定性的提示音，不是人声，不联网、
-不花钱），用来验证整条流程。真实 TTS 厂商适配器尚未接入。
+M2 在 M1 的分镜表上为每个镜头生成配音，音频上传到 MinIO，数据库只存 URL。
+默认使用离线 `mock` 配音适配器（确定性的提示音，不联网、不花钱）供离线测试与 CI 使用；
+将 `.env` 中的 `TTS_PROVIDER` 设为 `edge` 即可切换为免费的 **Microsoft Edge 神经语音（`edge-tts`）**，
+免 API Key，内置 8 个中文男女神经音色（默认旁白 `zh-CN-YunyangNeural`，支持情绪语速/音高微调），通过容器内 FFmpeg 自动转为 16 位单声道 24 kHz PCM WAV。
 
 ```bash
 # 1. 给项目角色分配音色（已有音色不会被改，可用 voices 手动指定）
@@ -131,7 +132,7 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/shots
 - 每次 TTS 调用写 `llm_calls`（`purpose=tts`，`prompt_tokens`=字数）。单句最多尝试 3 次；
   某个镜头失败会增加重试计数，保留已有音频和制作状态，其余镜头继续，任务结果列出 `failed_shots`。
 - 镜头状态只会从 `pending`/`failed` 变为 `audio_done`，不会回退已经更靠后的状态。
-- 桶不存在时第一次上传会自动创建（M0 不建桶）。`TTS_PROVIDER` 默认 `mock`。
+- 桶不存在时第一次上传会自动创建（M0 不建桶）。`TTS_PROVIDER` 默认 `mock`（可选 `edge` 启用免费中文神经人声）。
 
 任务状态为 `queued`、`running`、`completed`、`partial_failed` 或 `failed`。同一集已有活跃任务时，
 重复提交会返回同一个 `task_id`。服务异常退出后，等待中的任务仍会执行，已中断的任务会标记失败，
