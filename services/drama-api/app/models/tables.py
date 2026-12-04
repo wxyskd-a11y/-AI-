@@ -318,6 +318,40 @@ video_tasks = Table(
 )
 
 
+reviews = Table(
+    "reviews",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "episode_id",
+        Uuid(as_uuid=True),
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("stage", Text, nullable=False),
+    Column("auto_status", Text, nullable=False),
+    Column("decision", Text, nullable=False, server_default="pending"),
+    Column("issues_json", JsonType, nullable=False),
+    Column("metrics_json", JsonType, nullable=False),
+    Column("reviewer_note", Text),
+    Column("flagged_shots", JsonType, nullable=False),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("stage IN ('script', 'images', 'final')"),
+    CheckConstraint("auto_status IN ('pass', 'warn', 'fail')"),
+    CheckConstraint("decision IN ('pending', 'approved', 'rejected')"),
+    Index("ix_reviews_episode_stage_created", "episode_id", "stage", "created_at"),
+    Index("ix_reviews_project_stage", "project_id", "stage"),
+)
+
+
 schema_migrations = Table(
     "schema_migrations",
     metadata,

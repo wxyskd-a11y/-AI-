@@ -41,6 +41,8 @@ jobs:
         run: make smoke-m4
       - name: Verify M5 optional video upgrades and mixed MP4 from MinIO
         run: make smoke-m5
+      - name: Verify M6 three-stage QC reviews and manual approval gates
+        run: make smoke-m6
       - name: Import the M1–M5 n8n workflow
         run: |
           docker compose cp workflows/m4-episode.json n8n:/tmp/m4-episode.json

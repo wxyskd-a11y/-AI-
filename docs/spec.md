@@ -522,3 +522,37 @@ n8n 的可选分支、失败回退和图连通性已静态检查。
 3 项真实 Postgres 集成测试（11 张表、6 条迁移 `0002`～`0007`）、`smoke_m4.py`（2 镜 7.042 秒）、
 `smoke_m5.py`（5 镜含 1 镜视频 17.375 秒）、`workflows/m4-episode.json` 实际导入 `n8n` 容器、
 以及 `drama-api` 重启幂等检查全部通过。
+
+---
+
+# M6：硬规则机审、预算门禁与人工审批卡点
+
+## 范围
+
+M6 提供零额外付费 API 成本的本地硬规则自动质检与人工审批门禁，覆盖三个生产关口：`script`（剧本与分镜）、`images`（分镜静图）与 `final`（MP4 成片与 SRT 字幕）。不引入外部付费审图/审稿大模型，不新增第三方 Python 依赖。
+
+## 数据模型（`db/migrations/0008_reviews.sql`）
+
+新增 `reviews` 表，记录 `id`、`project_id`、`episode_id`、`stage`（`script`/`images`/`final`）、`auto_status`（`pass`/`warn`/`fail`）、`decision`（`pending`/`approved`/`rejected`）、`issues_json`、`metrics_json`、`reviewer_note`、`flagged_shots`、`decided_at`、`created_at`、`updated_at`，按 `(episode_id, stage, created_at)` 与 `(project_id, stage)` 建索引。
+
+## HTTP 契约
+
+| 接口 | 入参 | 成功结果 |
+| --- | --- | --- |
+| `POST /review/run` | `episode_id`、`stage`、可选 `blocked_terms`、`require_manual_approval`（默认 `true`）、`unit_image_cost_usd` | 200，落库并返回 `ReviewResponse`（含 `auto_status`、`decision`、`issues`、`metrics`、`flagged_shots`） |
+| `POST /review/{review_id}/decision` | `decision`（`approved`/`rejected`）、可选 `reviewer_note`、`flagged_shots`、`force`（默认 `false`） | 200，更新审批状态与审计备注；`final` 阶段同步推进 `episodes.status` |
+| `GET /review/{review_id}` | UUID | 200，返回单条审查记录 |
+| `GET /episodes/{episode_id}/reviews` | UUID、可选查询参数 `stage` | 200，返回剧集状态、`latest_by_stage` 摘要及完整审查历史 |
+
+错误码沿用统一 `ErrorResponse`：不存在返回 404 `NOT_FOUND`；缺少前置剧本/分镜返回 400 `INVALID_REQUEST`；对 `auto_status="fail"` 未带 `force=true` 审批通过返回 400 `REVIEW_FAILED_CANNOT_APPROVE`；`force=true` 未写备注返回 400 `REVIEW_NOTE_REQUIRED`。
+
+## 三段硬规则清单
+
+1. **`script`（M1 后、生图前）**：内置违禁词 + 自定义 `blocked_terms` 扫描、对白说话人必须在 `characters` 名单内、单句对白超 20 字警告、画面提示词含文字/水印词警告、镜头数范围与 `high ≤ 20%` 复核、**`BUDGET_LIMIT_USD` 预算门禁**（已花费 + 未生图预计费用超限记 `BUDGET_EXCEEDED`、达 80% 记 `BUDGET_NEAR_LIMIT`）、二创模式 `style_notes` 提示。
+2. **`images`（M3 后、渲染前）**：校验每镜 `image_url` 存在且从 MinIO 可读、文件体积与头魔数有效、短边 ≥ 120px、实际宽高比与项目 `aspect_ratio` 误差 ≤ 5%、纯标准库 PNG 单色/纯黑坏图检测（`IMAGE_SOLID_COLOR`）、二创模式出场角色参考立绘缺失警告；坏镜镜号自动汇总至 `flagged_shots`，可直接传给 `POST /image/generate` 局部重绘。
+3. **`final`（M4/M5 渲染后）**：校验最新 `episode_video` 与 `episode_subtitle` 资产可读、MP4 ≤ 256 MiB、FFprobe 校验视频/音轨/分辨率画幅与时长（≤ 900s）、SRT 逐段格式与时间重叠检测（`SUBTITLE_OVERLAP`），并为 `content_mode="fan"` 自动生成二创合规声明发布清单。
+
+## 验收
+
+- `make test` 覆盖三段硬规则、预算超限拦截、纯黑坏图/画幅错配检出、SRT 字幕重叠、`fail` 防误批与强制审批留痕及全部 HTTP 接口。
+- `make smoke-m6`（已加入 CI）在真实 Postgres + MinIO + FFmpeg 上完整串联 M1→script 审查→M2/M3→images 审查→M4 渲染→final 审查与人工审批。

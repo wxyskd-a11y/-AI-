@@ -20,6 +20,7 @@ from app.providers.video import build_video_provider
 from app.routers.health import router as health_router
 from app.routers.image import router as image_router
 from app.routers.render import router as render_router
+from app.routers.review import router as review_router
 from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
 from app.routers.video import router as video_router
@@ -119,7 +120,7 @@ def create_app() -> FastAPI:
                 storage.close()
             engine.dispose()
 
-    app = FastAPI(title="Drama API — M5", lifespan=lifespan)
+    app = FastAPI(title="Drama API — M6", lifespan=lifespan)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -145,4 +146,5 @@ def create_app() -> FastAPI:
     app.include_router(image_router)
     app.include_router(render_router)
     app.include_router(video_router)
+    app.include_router(review_router)
     return app

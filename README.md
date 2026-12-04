@@ -257,6 +257,41 @@ curl -X POST http://localhost:8000/render/episode \
 运行 `make smoke-m5` 验证真实 Postgres、MinIO 和 FFmpeg。无 Docker 时可运行
 `python scripts/smoke_m5.py --offline --output data/m5-preview`，使用 SQLite、内存对象存储和本机 FFmpeg。
 
+## M6：三段式硬规则机审 + 预算门禁 + 人工审批卡点
+
+M6 在不增加任何付费外部 API 调用的前提下，为「剧本分镜 → 分镜画面 → 成片交付」三道关口提供本地硬规则自动审查与人工审批门禁（迁移 `0008_reviews.sql` 新增 `reviews` 表）：
+
+```bash
+# 1. 剧本与分镜审查（M1 后、生图前）：合规词拦截、角色一致性、BUDGET_LIMIT_USD 预算门禁
+curl -X POST http://localhost:8000/review/run \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>","stage":"script","require_manual_approval":true}'
+
+# 2. 分镜画面审查（M3 后、渲染前）：MinIO 可读性、画幅比例、低分辨率、纯色/黑屏坏图检测，返回 flagged_shots
+curl -X POST http://localhost:8000/review/run \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>","stage":"images","require_manual_approval":true}'
+
+# 3. 成片交付审查（M4/M5 后）：FFprobe 视频/音轨/分辨率/时长校验、SRT 重叠检查与二创发布清单
+curl -X POST http://localhost:8000/review/run \
+  -H 'content-type: application/json' \
+  -d '{"episode_id":"<EPISODE_ID>","stage":"final","require_manual_approval":true}'
+
+# 4. 人工审批（approved / rejected，支持标记需局部重绘的 flagged_shots）
+curl -X POST http://localhost:8000/review/<REVIEW_ID>/decision \
+  -H 'content-type: application/json' \
+  -d '{"decision":"approved","reviewer_note":"检查通过，准予进入下一步"}'
+
+# 查询单条审查记录或整集各阶段最新门禁状态
+curl http://localhost:8000/review/<REVIEW_ID>
+curl http://localhost:8000/episodes/<EPISODE_ID>/reviews
+```
+
+规则：
+- 自动机审结论分为 `pass` / `warn` / `fail`；若为 `fail`，默认禁止人工直接 `approved`（返回 400 `REVIEW_FAILED_CANNOT_APPROVE`），除非显式传 `force=true` 并填写 `reviewer_note` 留存审计记录。
+- `stage="images"` 检出坏图（或人工驳回手动指定 `flagged_shots`）后，可直接调用 M3 `POST /image/generate` 传 `shot_nos: flagged_shots` 只重画坏镜。
+- `stage="final"` 审批通过后自动把 `episodes.status` 推进为 `approved`（驳回为 `rejected`）；运行 `make smoke-m6` 可在本地真实 Postgres + MinIO + FFmpeg 上验证三段审查与人工审批全链路。
+
 ## 在 GitHub 上使用
 
 GitHub 仓库存储代码，Actions 运行临时验收环境；它们不提供常驻 Docker 服务托管。
