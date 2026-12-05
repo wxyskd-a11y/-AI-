@@ -7,7 +7,7 @@ import math
 import struct
 import subprocess
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -213,7 +213,7 @@ def _active_expression(
     return chosen, speaking
 
 
-def composite_frames(
+def iter_composite_frames(
     spec: PuppetShotSpec,
     frames: int,
     width: int,
@@ -222,8 +222,8 @@ def composite_frames(
     read_asset: Callable[[str], bytes],
     *,
     audio_bytes: bytes | None = None,
-) -> list[Image.Image]:
-    """Generate RGBA frames for a puppet shot (exposed for unit tests & previews)."""
+) -> Iterator[Image.Image]:
+    """Yield RGBA frames one at a time so 1080p shots stay in O(1) memory."""
     bg = _cover_background(read_asset(spec.background_url), width, height)
     halftone = _halftone_overlay(width, height) if spec.overlay == "halftone" else None
     rms_levels = frame_rms_levels(audio_bytes, frames, fps)
@@ -246,7 +246,6 @@ def composite_frames(
     black = Image.new("RGBA", (width, height), (0, 0, 0, 255))
     white = Image.new("RGBA", (width, height), (255, 255, 255, 255))
 
-    rendered: list[Image.Image] = []
     for frame_idx in range(frames):
         t = frame_idx / fps
         canvas = bg.copy()
@@ -332,8 +331,23 @@ def composite_frames(
             alpha = max(0.0, min(1.0, t / TRANSITION_SEC))
             canvas = Image.blend(white, canvas, alpha)
 
-        rendered.append(canvas)
-    return rendered
+        yield canvas
+
+
+def composite_frames(
+    spec: PuppetShotSpec,
+    frames: int,
+    width: int,
+    height: int,
+    fps: int,
+    read_asset: Callable[[str], bytes],
+    *,
+    audio_bytes: bytes | None = None,
+) -> list[Image.Image]:
+    """Generate RGBA frames for a puppet shot (exposed for unit tests & previews)."""
+    return list(
+        iter_composite_frames(spec, frames, width, height, fps, read_asset, audio_bytes=audio_bytes)
+    )
 
 
 def encode_puppet_segment(
@@ -350,12 +364,9 @@ def encode_puppet_segment(
     audio_bytes: bytes | None = None,
     timeout: int = 180,
 ) -> None:
-    """Composite a puppet shot frame-by-frame and pipe raw RGB24 straight to FFmpeg."""
+    """Composite a puppet shot frame-by-frame and stream raw RGB24 directly to FFmpeg."""
     from app.services.render_media import RenderError
 
-    rendered = composite_frames(
-        spec, frames, width, height, fps, read_asset, audio_bytes=audio_bytes
-    )
     vf = f"setsar=1,format=yuv420p{caps_filter}"
     cmd = [
         "ffmpeg",
@@ -393,20 +404,39 @@ def encode_puppet_segment(
         "24000",
         segment,
     ]
-    raw_stream = b"".join(frame.convert("RGB").tobytes() for frame in rendered)
     try:
-        subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             cwd=directory,
-            input=raw_stream,
-            capture_output=True,
-            check=True,
-            timeout=timeout,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
     except FileNotFoundError:
         raise RenderError("FFMPEG_UNAVAILABLE") from None
+
+    assert proc.stdin is not None
+    assert proc.stderr is not None
+    try:
+        for frame in iter_composite_frames(
+            spec, frames, width, height, fps, read_asset, audio_bytes=audio_bytes
+        ):
+            try:
+                proc.stdin.write(frame.convert("RGB").tobytes())
+            except BrokenPipeError:
+                break
+        proc.stdin.close()
+        stderr_data = proc.stderr.read()
+        code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
         raise RenderError("RENDER_TIMEOUT") from None
-    except subprocess.CalledProcessError as exc:
-        detail = exc.stderr.decode("utf-8", errors="replace").strip()[-1000:]
+    finally:
+        if not proc.stdin.closed:
+            proc.stdin.close()
+        proc.stderr.close()
+
+    if code != 0:
+        detail = stderr_data.decode("utf-8", errors="replace").strip()[-1000:]
         raise RenderError("FFMPEG_FAILED") from RuntimeError(detail)

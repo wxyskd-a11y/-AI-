@@ -314,7 +314,7 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/reviews
 - **BGM 自动闪避 + 音效 + 1080p + 贴底锚点**：
   - `PUT /projects/{id}/bgm` 上传 BGM（WAV/MP3/OGG/M4A），渲染时通过 FFmpeg `sidechaincompress` 在角色说话时自动压低背景音乐；`PUT /projects/{id}/sfx/{key}` 上传自定义音效，同时内置 6 种零依赖喜剧音效（`pop` / `boing` / `shock` / `sparkle` / `whoosh` / `bonk`）。
   - `PATCH /projects/{id}/settings` 或 `POST /script/outline` 支持 `output_resolution="1080p"`（1920×1080 / 1080×1920，ASS 字幕字号与描边按分辨率等比缩放）与 `script_format="skit"`（自动切换 1～2 分钟搞笑小剧场大纲/剧本与分层分镜提示词）。
-  - 合成器新增 `anchor="auto"|"stand"|"flush"`，自动把半身 Q 版贴紧画面底边，全身站姿立绘自然踩在地面上；Edge TTS 同步补充 4 个日语神经音色（`ja-JP-NanamiNeural` / `ja-JP-AoiNeural` / `ja-JP-MayuNeural` / `ja-JP-KeitaNeural`）。
+  - 合成器新增 `anchor="auto"|"stand"|"flush"`，自动把半身 Q 版贴紧画面底边，全身站姿立绘自然踩在地面上；Edge TTS 同步补充 2 个实测可用日语神经音色（`ja-JP-NanamiNeural` / `ja-JP-KeitaNeural`）。
 - **本地 GPT-SoVITS WebAPI v2 适配器**：设置 `TTS_PROVIDER=gptsovits`、`GPTSOVITS_BASE_URL=http://127.0.0.1:9880`、`GPTSOVITS_VOICES_JSON=gptsovits_voices.example.json` 即可直接调用本地 `api_v2.py` 的 `/tts`（支持按角色参考音频、中/日文跨语种或同语种推理、可选每角色自动切换 GPT/SoVITS 权重，并经 FFmpeg 自动标准化为 24 kHz 单声道 WAV）。
 
 ## 在 GitHub 上使用

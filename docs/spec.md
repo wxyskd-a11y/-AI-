@@ -616,7 +616,7 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 
 - **多轨混音（`app/services/audio_mix.py`）**：内置 6 种程序化合成喜剧音效（`pop`、`boing`、`shock`、`sparkle`、`whoosh`、`bonk`），支持与自定义音效、人声轨及 BGM 混音；BGM 经 `sidechaincompress` 随人声自动闪避压低并经 `alimiter` 防削波。
 - **1080p 与锚点**：`resolution_for(aspect, output_resolution)` 支持 `1920×1080` / `1080×1920`，`make_ass` 按短边比例缩放字号与描边；`CharacterLayer.anchor` 支持 `auto`（宽半身自动贴底、高全身站立）、`stand`、`flush`。
-- **提示词与音色**：`script_format="skit"` 自动启用 `outline_skit.md` / `episode_skit.md`；`render_style="puppet"` 分镜自动启用 `storyboard_puppet.md`；`EdgeTTSProvider` 额外开放 `ja-JP-NanamiNeural`、`ja-JP-AoiNeural`、`ja-JP-MayuNeural`、`ja-JP-KeitaNeural` 四个日语神经音色。
+- **提示词与音色**：`script_format="skit"` 自动启用 `outline_skit.md` / `episode_skit.md`；`render_style="puppet"` 分镜自动启用 `storyboard_puppet.md`；`EdgeTTSProvider` 额外开放 `ja-JP-NanamiNeural`、`ja-JP-KeitaNeural` 两个实测可用的日语神经音色。
 - **GPT-SoVITS WebAPI v2 适配器（`app/providers/tts/gptsovits.py`）**：`TTS_PROVIDER=gptsovits` 对接本地 `api_v2.py`（`POST /tts` + 可选 `/set_gpt_weights` & `/set_sovits_weights`），从 `GPTSOVITS_VOICES_JSON`（文件路径或内联 JSON，模板见 `gptsovits_voices.example.json`）读取各角色参考音频与语种配置，并将输出音频标准化为 16-bit 24 kHz 单声道 WAV 无缝接入 M2/M4/M7 时间轴。
 
 

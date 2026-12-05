@@ -695,7 +695,7 @@ def test_builtin_sfx_and_skit_puppet_prompts_and_jp_voices(tmp_path):
         assert "{{" not in rendered
 
     jp_ids = {v.voice_id for v in EDGE_VOICES}
-    assert {"ja-JP-NanamiNeural", "ja-JP-AoiNeural"} <= jp_ids
+    assert {"ja-JP-NanamiNeural", "ja-JP-KeitaNeural"} <= jp_ids
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg")
