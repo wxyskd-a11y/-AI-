@@ -59,6 +59,17 @@ projects = Table(
     Column("aspect_ratio", Text, nullable=False, server_default="16:9"),
     Column("target_duration_sec", Integer, nullable=False, server_default="180"),
     Column("content_mode", Text, nullable=False, server_default="original"),
+    Column("render_style", Text, nullable=False, server_default="full_image"),
+    Column("style_ref_url", Text),
+    Column("bgm_url", Text),
+    Column(
+        "bgm_volume",
+        Numeric(4, 2).with_variant(Float(), "sqlite"),
+        nullable=False,
+        server_default="0.20",
+    ),
+    Column("output_resolution", Text, nullable=False, server_default="720p"),
+    Column("script_format", Text, nullable=False, server_default="serial"),
     Column("premise", Text),
     Column("episode_count", Integer),
     Column("logline", Text),
@@ -83,6 +94,7 @@ characters = Table(
     Column("appearance_prompt", Text),
     Column("ref_image_url", Text),
     Column("voice_id", Text),
+    Column("subtitle_color", Text),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("ix_characters_project", "project_id"),
@@ -139,6 +151,12 @@ shots = Table(
     Column("cost", MoneyType),
     Column("upgrade_reason", Text),
     Column("tags", JsonType),
+    Column("shot_type", Text, nullable=False, server_default="full_image"),
+    Column("background_key", Text),
+    Column("layers_json", JsonType, nullable=False, server_default=text("'[]'")),
+    Column("transition_in", Text, nullable=False, server_default="cut"),
+    Column("overlay", Text, nullable=False, server_default="none"),
+    Column("sfx_json", JsonType, nullable=False, server_default=text("'[]'")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("ix_shots_episode_status", "episode_id", "status"),
@@ -349,6 +367,93 @@ reviews = Table(
     CheckConstraint("decision IN ('pending', 'approved', 'rejected')"),
     Index("ix_reviews_episode_stage_created", "episode_id", "stage", "created_at"),
     Index("ix_reviews_project_stage", "project_id", "stage"),
+)
+
+
+character_sprites = Table(
+    "character_sprites",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "character_id",
+        Uuid(as_uuid=True),
+        ForeignKey("characters.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("expression", Text, nullable=False),
+    Column("view", Text, nullable=False),
+    Column("variant", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("width", Integer, nullable=False),
+    Column("height", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("view IN ('front', 'back')"),
+    CheckConstraint("variant IN ('base', 'mouth_open', 'eyes_closed')"),
+    Index(
+        "uq_character_sprites_slot", "character_id", "expression", "view", "variant", unique=True
+    ),
+    Index("ix_character_sprites_project", "project_id"),
+)
+
+
+scene_backgrounds = Table(
+    "scene_backgrounds",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("key", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("width", Integer, nullable=False),
+    Column("height", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Index("uq_scene_backgrounds_key", "project_id", "key", unique=True),
+)
+
+
+sprite_tasks = Table(
+    "sprite_tasks",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column(
+        "character_id",
+        Uuid(as_uuid=True),
+        ForeignKey("characters.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("params", JsonType, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("result", JsonType),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("status IN ('queued', 'running', 'completed', 'partial_failed', 'failed')"),
+    Index("ix_sprite_tasks_status_created", "status", "created_at"),
+    Index(
+        "uq_sprite_tasks_active_character",
+        "character_id",
+        unique=True,
+        postgresql_where=active_voice_tasks,
+        sqlite_where=active_voice_tasks,
+    ),
 )
 
 

@@ -76,7 +76,19 @@ class GeminiImageProvider:
     def build_payload(self, request: ImageRequest) -> dict:
         parts: list[dict] = []
         for ref in request.ref_images:
-            parts.append({"text": f"角色参考图（必须严格保持该角色外貌与特征一致）：{ref.name}"})
+            if ref.role == "style":
+                hint = (
+                    "画风参考图（仅严格复刻此图的 Q 版头身比、线稿、平涂上色与贴纸白边，"
+                    f"替换人物造型）：{ref.name}"
+                )
+            elif ref.role == "base_sprite":
+                hint = (
+                    "同角色基准立绘参考图（保持姿势、构图与服装完全一致，"
+                    f"仅调整表情/口眼差分）：{ref.name}"
+                )
+            else:
+                hint = f"角色参考图（必须严格保持该角色外貌与特征一致）：{ref.name}"
+            parts.append({"text": hint})
             parts.append(
                 {
                     "inlineData": {

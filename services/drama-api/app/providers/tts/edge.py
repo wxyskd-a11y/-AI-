@@ -31,6 +31,11 @@ EDGE_VOICES: tuple[Voice, ...] = (
     Voice("zh-CN-YunyangNeural", "云扬 · 沉稳播音（默认旁白）"),
     Voice("zh-CN-shaanxi-XiaoniNeural", "晓妮 · 明亮女声"),
     Voice("zh-CN-liaoning-XiaobeiNeural", "晓北 · 俏皮女声"),
+    # Japanese neural voices (for anime/二创 Japanese voice tracks via explicit voice override).
+    Voice("ja-JP-NanamiNeural", "Nanami · 日语女声"),
+    Voice("ja-JP-AoiNeural", "Aoi · 日语元气少女"),
+    Voice("ja-JP-MayuNeural", "Mayu · 日语甜美女声"),
+    Voice("ja-JP-KeitaNeural", "Keita · 日语男声"),
 )
 _VOICE_IDS = frozenset(voice.voice_id for voice in EDGE_VOICES)
 

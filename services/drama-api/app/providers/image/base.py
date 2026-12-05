@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
-ImagePurpose = Literal["character_ref", "shot_image"]
+ImagePurpose = Literal["character_ref", "shot_image", "character_sprite"]
+RefRole = Literal["character", "style", "base_sprite"]
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class RefImage:
     name: str
     data: bytes
     content_type: str
+    role: RefRole = "character"
 
 
 @dataclass(frozen=True)

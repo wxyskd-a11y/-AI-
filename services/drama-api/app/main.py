@@ -19,6 +19,7 @@ from app.providers.tts.mock import build_tts_provider
 from app.providers.video import build_video_provider
 from app.routers.health import router as health_router
 from app.routers.image import router as image_router
+from app.routers.puppet import router as puppet_router
 from app.routers.render import router as render_router
 from app.routers.review import router as review_router
 from app.routers.script import router as script_router
@@ -27,6 +28,8 @@ from app.routers.video import router as video_router
 from app.routers.voice import router as voice_router
 from app.services.image_tasks import ImageWorker
 from app.services.render_tasks import RenderWorker
+from app.services.sprite_cutout import RembgCliCutout
+from app.services.sprite_tasks import SpriteWorker
 from app.services.video_tasks import VideoWorker
 from app.services.voice_tasks import VoiceWorker
 
@@ -84,7 +87,13 @@ def create_app() -> FastAPI:
                 call_logger=app.state.call_logger,
                 usd_cny_rate=float(settings.usd_cny_rate),
             )
-            app.state.tts = build_tts_provider(settings.tts_provider)
+            app.state.tts = build_tts_provider(
+                settings.tts_provider,
+                gptsovits_base_url=settings.gptsovits_base_url,
+                gptsovits_voices_json=settings.gptsovits_voices_json,
+                gptsovits_default_text_lang=settings.gptsovits_default_text_lang,
+                gptsovits_timeout_sec=settings.gptsovits_timeout_sec,
+            )
             video_provider = build_video_provider(settings.video_provider)
             image_provider = build_image_provider(
                 settings.image_provider,
@@ -102,10 +111,18 @@ def create_app() -> FastAPI:
                 secret_key=settings.minio_root_password.get_secret_value(),
             )
             app.state.storage = storage
+            app.state.cutout = RembgCliCutout(
+                binary=settings.rembg_bin,
+                model=settings.rembg_model,
+                timeout_sec=settings.rembg_timeout_sec,
+            )
             if engine.dialect.name == "postgresql":
                 for worker in (
                     VoiceWorker(engine, app.state.tts, storage, app.state.call_logger),
                     ImageWorker(engine, image_provider, storage, app.state.call_logger),
+                    SpriteWorker(
+                        engine, image_provider, storage, app.state.call_logger, app.state.cutout
+                    ),
                     RenderWorker(engine, storage),
                     VideoWorker(engine, storage, video_provider, app.state.call_logger),
                 ):
@@ -144,6 +161,7 @@ def create_app() -> FastAPI:
     app.include_router(storyboard_router)
     app.include_router(voice_router)
     app.include_router(image_router)
+    app.include_router(puppet_router)
     app.include_router(render_router)
     app.include_router(video_router)
     app.include_router(review_router)

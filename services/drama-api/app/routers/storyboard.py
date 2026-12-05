@@ -106,6 +106,14 @@ def read_project(project_id: UUID, request: Request) -> dict:
             "aspect_ratio": project["aspect_ratio"],
             "target_duration_sec": project["target_duration_sec"],
             "content_mode": project["content_mode"],
+            "render_style": project.get("render_style") or "full_image",
+            "output_resolution": project.get("output_resolution") or "720p",
+            "script_format": project.get("script_format") or "serial",
+            "style_ref_url": project.get("style_ref_url"),
+            "bgm_url": project.get("bgm_url"),
+            "bgm_volume": float(
+                project.get("bgm_volume") if project.get("bgm_volume") is not None else 0.20
+            ),
             "title": project["title"],
             "genre": project["genre"],
             "logline": project["logline"],
@@ -121,6 +129,7 @@ def read_project(project_id: UUID, request: Request) -> dict:
                 "appearance_prompt": row["appearance_prompt"],
                 "ref_image_url": row["ref_image_url"],
                 "voice_id": row["voice_id"],
+                "subtitle_color": row.get("subtitle_color"),
             }
             for row in cast
         ],
@@ -166,6 +175,12 @@ def read_episode_shots(episode_id: UUID, request: Request) -> EpisodeShotsRespon
             motion_preset=row["motion_preset"] or "static",
             tags=row["tags"] or [],
             upgrade_reason=row["upgrade_reason"],
+            shot_type=row.get("shot_type") or "full_image",
+            background=row.get("background_key"),
+            layers=row.get("layers_json") or [],
+            transition_in=row.get("transition_in") or "cut",
+            overlay=row.get("overlay") or "none",
+            sfx=row.get("sfx_json") or [],
             image_url=row["image_url"],
             video_url=row["video_url"],
             audio_url=row["audio_url"],

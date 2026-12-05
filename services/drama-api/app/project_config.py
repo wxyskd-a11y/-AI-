@@ -4,6 +4,10 @@ from typing import Literal
 
 AspectRatio = Literal["16:9", "9:16"]
 ContentMode = Literal["original", "fan"]
+#: ``full_image``: M3/M4 one generated picture per shot. ``puppet``: M7 layered sprites.
+RenderStyle = Literal["full_image", "puppet"]
+OutputResolution = Literal["720p", "1080p"]
+ScriptFormat = Literal["serial", "skit"]
 DEFAULT_DURATION_SEC = 180
 COMPOSITION = {
     "16:9": "横构图，主体可偏三分线，左右留出平移空间，上下留少量边距",

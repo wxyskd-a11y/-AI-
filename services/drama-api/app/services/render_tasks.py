@@ -13,28 +13,33 @@ from uuid import UUID, uuid4
 from sqlalchemy import Connection, Engine, select, update
 
 from app.models.render import RenderResult, RenderTaskResponse
+from app.models.script import expression_for
 from app.models.tables import (
     assets,
+    character_sprites,
+    characters,
     episodes,
     image_tasks,
     projects,
     render_tasks,
+    scene_backgrounds,
     shots,
     utcnow,
     voice_tasks,
 )
 from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
 from app.providers.video.base import MAX_CLIP_BYTES
+from app.services.compositor import PuppetCue, PuppetLayerSpec, PuppetShotSpec
 from app.services.media_coordination import ACTIVE, EpisodeBusy, require_no_video, worker_lock
 from app.services.render_media import (
     FPS,
-    SIZES,
     Caption,
     RenderedFiles,
     RenderError,
     RenderShot,
     frame_count,
     render_files,
+    resolution_for,
 )
 from app.services.script_service import NotFound
 
@@ -53,11 +58,22 @@ class RenderInput:
     aspect: str
     shot_ids: list[UUID]
     timeline: list[RenderShot]
+    output_resolution: str = "720p"
+    bgm_url: str | None = None
+    bgm_volume: float = 0.20
+    sfx_urls: dict[str, str] = ()  # type: ignore[assignment]
 
 
 def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
     episode = connection.execute(
-        select(episodes.c.episode_no, episodes.c.project_id, projects.c.aspect_ratio)
+        select(
+            episodes.c.episode_no,
+            episodes.c.project_id,
+            projects.c.aspect_ratio,
+            projects.c.output_resolution,
+            projects.c.bgm_url,
+            projects.c.bgm_volume,
+        )
         .join(projects, projects.c.id == episodes.c.project_id)
         .where(episodes.c.id == episode_id)
     ).one_or_none()
@@ -77,10 +93,55 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
         raise ValueError("该集没有分镜，请先生成分镜")
     if len(rows) > MAX_SHOTS:
         raise ValueError(f"单集渲染最多支持 {MAX_SHOTS} 个镜头")
+
+    char_rows = (
+        connection.execute(
+            select(characters.c.id, characters.c.name, characters.c.subtitle_color).where(
+                characters.c.project_id == episode.project_id
+            )
+        )
+        .mappings()
+        .all()
+    )
+    char_by_name = {c["name"]: c for c in char_rows}
+    color_by_speaker = {
+        c["name"]: c["subtitle_color"] for c in char_rows if c.get("subtitle_color")
+    }
+
+    has_puppet = any((row.get("shot_type") or "full_image") == "puppet" for row in rows)
+    bg_by_key: dict[str, str] = {}
+    sprites_by_char_view: dict[tuple[UUID, str], dict[tuple[str, str], str]] = {}
+    if has_puppet:
+        for bg in (
+            connection.execute(
+                select(scene_backgrounds.c.key, scene_backgrounds.c.url).where(
+                    scene_backgrounds.c.project_id == episode.project_id
+                )
+            )
+            .mappings()
+            .all()
+        ):
+            bg_by_key[bg["key"]] = bg["url"]
+        for sp in (
+            connection.execute(
+                select(
+                    character_sprites.c.character_id,
+                    character_sprites.c.expression,
+                    character_sprites.c.view,
+                    character_sprites.c.variant,
+                    character_sprites.c.url,
+                ).where(character_sprites.c.project_id == episode.project_id)
+            )
+            .mappings()
+            .all()
+        ):
+            bucket = sprites_by_char_view.setdefault((sp["character_id"], sp["view"]), {})
+            bucket[(sp["expression"], sp["variant"])] = sp["url"]
+
     missing = [
         row["shot_no"]
         for row in rows
-        if not row["image_url"]
+        if ((row.get("shot_type") or "full_image") != "puppet" and not row["image_url"])
         or (
             not row["audio_url"]
             and (
@@ -113,6 +174,9 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
         number = row["shot_no"]
         seconds = float(row["duration_sec"] or 4)
         cues: list[Caption] = []
+        puppet_cues: list[PuppetCue] = []
+        dialogue_lines = row["dialogue_json"] or []
+        dialogue_cursor = 0
         if row["audio_url"]:
             meta = by_url.get(row["audio_url"])
             if (
@@ -132,7 +196,16 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                     spoken = segment["text"].strip()
                     if not (0 <= start < end <= audio_seconds + 0.001) or not spoken:
                         raise ValueError
-                    cues.append(Caption(start, end, spoken))
+                    speaker = segment.get("speaker")
+                    color = color_by_speaker.get(speaker) if speaker else None
+                    cues.append(Caption(start, end, spoken, speaker=speaker, color=color))
+                    if speaker and speaker != "旁白":
+                        expr = None
+                        if dialogue_cursor < len(dialogue_lines):
+                            dline = dialogue_lines[dialogue_cursor]
+                            dialogue_cursor += 1
+                            expr = dline.get("expression") or expression_for(dline.get("emotion"))
+                        puppet_cues.append(PuppetCue(start, end, speaker, expr or "neutral"))
                 if any(
                     first.end > second.start for first, second in zip(cues, cues[1:], strict=False)
                 ):
@@ -142,6 +215,46 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
         if not math.isfinite(seconds) or not 0 < seconds <= MAX_SECONDS:
             raise ValueError(f"镜头 {number} 的时长超出渲染范围")
         wants_video = row["importance"] == "high" and row["render_mode"] == "ai_video"
+
+        puppet_spec: PuppetShotSpec | None = None
+        if (row.get("shot_type") or "full_image") == "puppet":
+            bg_key = row.get("background_key") or row.get("scene") or ""
+            bg_url = bg_by_key.get(bg_key)
+            if not bg_url:
+                raise ValueError(f"镜头 {number} 缺少背景图：{bg_key or '未指定'}")
+            layer_specs: list[PuppetLayerSpec] = []
+            for raw_layer in row.get("layers_json") or []:
+                char_name = raw_layer.get("character") or ""
+                char_row = char_by_name.get(char_name)
+                if char_row is None:
+                    raise ValueError(f"镜头 {number} 引用了未知角色：{char_name}")
+                view = raw_layer.get("view") or "front"
+                sprite_map = sprites_by_char_view.get((char_row["id"], view))
+                if not sprite_map and view == "back":
+                    sprite_map = sprites_by_char_view.get((char_row["id"], "front"))
+                if not sprite_map:
+                    raise ValueError(f"镜头 {number} 的角色“{char_name}”尚未上传立绘")
+                layer_specs.append(
+                    PuppetLayerSpec(
+                        character=char_name,
+                        position=raw_layer.get("position") or "center",
+                        view=view,
+                        default_expression=raw_layer.get("expression") or "neutral",
+                        scale=float(raw_layer.get("scale") or 1.0),
+                        enter=raw_layer.get("enter") or "none",
+                        flip=bool(raw_layer.get("flip", False)),
+                        sprites=dict(sprite_map),
+                        anchor=raw_layer.get("anchor") or "auto",
+                    )
+                )
+            puppet_spec = PuppetShotSpec(
+                background_url=bg_url,
+                layers=tuple(layer_specs),
+                cues=tuple(puppet_cues),
+                transition_in=row.get("transition_in") or "cut",
+                overlay=row.get("overlay") or "none",
+            )
+
         timeline.append(
             RenderShot(
                 number,
@@ -152,16 +265,35 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                 tuple(cues),
                 video_url=row["video_url"] if wants_video else None,
                 wants_video=wants_video,
+                puppet=puppet_spec,
+                sfx=tuple(row.get("sfx_json") or ()),
             )
         )
     if sum(item.frames for item in timeline) > MAX_SECONDS * FPS:
         raise ValueError(f"单集实际时长不能超过 {MAX_SECONDS} 秒")
+
+    sfx_urls: dict[str, str] = {}
+    if any(item.sfx for item in timeline):
+        sfx_rows = connection.execute(
+            select(assets.c.url, assets.c.meta_json)
+            .where(assets.c.project_id == episode.project_id, assets.c.kind == "project_sfx")
+            .order_by(assets.c.updated_at, assets.c.id)
+        ).all()
+        for item in sfx_rows:
+            skey = (item.meta_json or {}).get("sfx_key")
+            if skey:
+                sfx_urls[str(skey).lower()] = item.url
+
     return RenderInput(
         episode.project_id,
         episode.episode_no,
         episode.aspect_ratio,
         [row["id"] for row in rows],
         timeline,
+        output_resolution=episode.output_resolution or "720p",
+        bgm_url=episode.bgm_url,
+        bgm_volume=float(episode.bgm_volume if episode.bgm_volume is not None else 0.20),
+        sfx_urls=sfx_urls,
     )
 
 
@@ -246,7 +378,13 @@ class RenderWorker:
             raise StorageError("镜头产物不在当前配置的桶中")
         data = self.storage.read(key)
         suffix = Path(key).suffix.lower()
-        limit = {".wav": MAX_AUDIO_BYTES, ".mp4": MAX_CLIP_BYTES}.get(suffix, MAX_IMAGE_BYTES)
+        limit = {
+            ".wav": MAX_AUDIO_BYTES,
+            ".mp3": MAX_AUDIO_BYTES,
+            ".ogg": MAX_AUDIO_BYTES,
+            ".m4a": MAX_AUDIO_BYTES,
+            ".mp4": MAX_CLIP_BYTES,
+        }.get(suffix, MAX_IMAGE_BYTES)
         if not data or len(data) > limit:
             raise RenderError("INVALID_RENDER_MEDIA")
         return data
@@ -256,16 +394,33 @@ class RenderWorker:
             source = _read_timeline(connection, episode_id)
         prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
         with TemporaryDirectory(prefix="drama-render-") as workdir:
-            rendered = self.renderer(
-                Path(workdir), source.timeline, source.aspect, self._read_asset
+            needs_m8 = (
+                source.output_resolution != "720p"
+                or source.bgm_url is not None
+                or any(item.sfx for item in source.timeline)
             )
+            if needs_m8:
+                rendered = self.renderer(
+                    Path(workdir),
+                    source.timeline,
+                    source.aspect,
+                    self._read_asset,
+                    output_resolution=source.output_resolution,
+                    bgm_url=source.bgm_url,
+                    bgm_volume=source.bgm_volume,
+                    sfx_urls=source.sfx_urls,
+                )
+            else:
+                rendered = self.renderer(
+                    Path(workdir), source.timeline, source.aspect, self._read_asset
+                )
             subtitle_url = self.storage.put(
                 f"{prefix}/episode.srt", rendered.subtitle.read_bytes(), "text/plain"
             )
             video_url = self.storage.put(
                 f"{prefix}/episode.mp4", rendered.video.read_bytes(), "video/mp4"
             )
-        width, height = SIZES[source.aspect]
+        width, height = resolution_for(source.aspect, source.output_resolution)
         return source, RenderResult(
             video_url=video_url,
             subtitle_url=subtitle_url,

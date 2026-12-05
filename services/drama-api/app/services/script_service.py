@@ -139,14 +139,18 @@ def create_outline(
                 aspect_ratio=request.aspect_ratio,
                 target_duration_sec=request.target_duration_sec,
                 content_mode=request.content_mode,
+                render_style=request.render_style,
+                output_resolution=request.output_resolution,
+                script_format=request.script_format,
                 status="outlining",
                 created_at=now,
                 updated_at=now,
             )
         )
 
+    template = "outline_skit" if request.script_format == "skit" else "outline"
     prompt = prompts.render(
-        "outline",
+        template,
         TITLE_HINT=request.title or "（空，请自拟）",
         GENRE=request.genre,
         PREMISE=request.premise,
@@ -268,8 +272,9 @@ def generate_episode_script(
     if previous:
         recap = f"第 {previous['episode_no']} 集《{previous['title']}》：{previous['summary']}"
 
+    template = "episode_skit" if project.get("script_format") == "skit" else "episode"
     prompt = prompts.render(
-        "episode",
+        template,
         DRAMA_TITLE=project["title"],
         GENRE=project["genre"] or "都市",
         LOGLINE=project["logline"] or "",

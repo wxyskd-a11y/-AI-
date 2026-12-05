@@ -556,3 +556,67 @@ M6 提供零额外付费 API 成本的本地硬规则自动质检与人工审批
 
 - `make test` 覆盖三段硬规则、预算超限拦截、纯黑坏图/画幅错配检出、SRT 字幕重叠、`fail` 防误批与强制审批留痕及全部 HTTP 接口。
 - `make smoke-m6`（已加入 CI）在真实 Postgres + MinIO + FFmpeg 上完整串联 M1→script 审查→M2/M3→images 审查→M4 渲染→final 审查与人工审批。
+
+---
+
+# M7：分层立绘合成器（Puppet 模式 MVP）
+
+## 范围与新增依赖
+
+M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「无人物背景板 + 透明底角色立绘差分 + 分色字幕」的 Q 版二创动态漫。原有 `render_style="full_image"` 行为保持完全兼容。
+
+- **新增依赖**：`pillow>=11,<13`（已锁入 `uv.lock` 与 `requirements.txt`），用于 RGBA 透明立绘解码、缩放、边界裁剪 alpha 合成与半调网点叠加，避免手写复杂 FFmpeg `overlay` 表达式。
+
+## 数据模型（`db/migrations/0009_puppet.sql`）
+
+- `projects` 增加 `render_style`（`'full_image'` / `'puppet'`，默认 `'full_image'`）
+- `characters` 增加 `subtitle_color`（可空 `#RRGGBB`）
+- `shots` 增加 `shot_type`、`background_key`、`layers_json`、`transition_in`（`cut`/`fade_black`/`flash`）、`overlay`（`none`/`halftone`）
+- 新增 `character_sprites` 表（按 `(character_id, expression, view, variant)` 唯一）与 `scene_backgrounds` 表（按 `(project_id, key)` 唯一）
+
+## HTTP 契约
+
+| 接口 | 说明 |
+| --- | --- |
+| `PUT /characters/{character_id}/sprites/{expression}` | 上传角色透明底立绘（`view`: `front`/`back`，`variant`: `base`/`mouth_open`/`eyes_closed`；可选 `auto_cutout` 调用 `REMBG_BIN i -m isnet-anime` 抠图、`outline_px` 白色贴纸描边、`trim_transparent` 裁切透明边距） |
+| `GET /characters/{character_id}/sprites` | 列出角色已上传立绘 |
+| `PATCH /characters/{character_id}/style` | 设置角色字幕颜色 `#RRGGBB` |
+| `PUT /projects/{project_id}/backgrounds/{key}` | 上传场景背景板 |
+| `GET /projects/{project_id}/backgrounds` | 列出项目已上传背景板 |
+| `PATCH /episodes/{episode_id}/shots/{shot_no}/puppet` | 调整单镜分层排布（渲染进行中返回 409） |
+
+## 合成与渲染
+
+- `render_tasks._read_timeline` 识别 `shot_type="puppet"` 镜头：不再要求 `shots.image_url`，改为校验背景板与出场角色立绘存在，并结合 M2 `assets.meta_json.segments` 生成句级 `PuppetCue` 与带说话人颜色的 `Caption`。
+- `compositor.encode_puppet_segment` 逐帧合成 RGBA 画面（入场 `ease_out_back` 滑入/升起、待机呼吸、说话弹跳、WAV RMS 驱动 `mouth_open` 口型、周期眨眼、`panic`/`angry` 抖动、角落半调网点、`fade_black`/`flash` 淡入），通过 `pipe:0` 直接流式送入 FFmpeg 编码 H.264，复用 M4 字幕烧录与音频拼接。
+- `render_media.make_ass` 为带 `color` 的字幕自动生成加粗加厚描边的独立 ASS Style（`#RRGGBB` 转为 `&H00BBGGRR`）。
+
+---
+
+# M8：AI 批量立绘差分、BGM/音效自动闪避、1080p 与 Skit 剧本模板
+
+## 数据模型（`db/migrations/0010_puppet_audio_and_style.sql`）
+
+- `projects` 增加 `style_ref_url`、`bgm_url`、`bgm_volume`（默认 `0.20`）、`output_resolution`（`720p`/`1080p`，默认 `720p`）、`script_format`（`serial`/`skit`，默认 `serial`）
+- `shots` 增加 `sfx_json`（音效 key 数组）
+- 新增 `sprite_tasks` 表及对应 `SpriteWorker`（advisory lock `730006`），同角色同时仅允许一个活跃立绘生成任务
+
+## HTTP 契约
+
+| 接口 | 说明 |
+| --- | --- |
+| `PUT /projects/{project_id}/style-ref` | 上传项目画风参考图 |
+| `PUT /projects/{project_id}/bgm` | 上传项目 BGM（WAV/MP3/OGG/M4A）及音量 |
+| `PUT /projects/{project_id}/sfx/{key}` | 上传自定义音效 |
+| `PATCH /projects/{project_id}/settings` | 调整 `render_style` / `output_resolution` / `script_format` / `bgm_volume` / `style_notes` |
+| `POST /characters/{character_id}/sprites/generate` | HTTP 202，异步按「画风参考 + 角色参考 + 基准立绘」生成多表情/口眼差分并可选自动 `rembg` 抠图描边 |
+| `GET /puppet/sprite-tasks/{task_id}` | 查询立绘生成任务状态与费用结果 |
+
+## 音视频与提示词增强
+
+- **多轨混音（`app/services/audio_mix.py`）**：内置 6 种程序化合成喜剧音效（`pop`、`boing`、`shock`、`sparkle`、`whoosh`、`bonk`），支持与自定义音效、人声轨及 BGM 混音；BGM 经 `sidechaincompress` 随人声自动闪避压低并经 `alimiter` 防削波。
+- **1080p 与锚点**：`resolution_for(aspect, output_resolution)` 支持 `1920×1080` / `1080×1920`，`make_ass` 按短边比例缩放字号与描边；`CharacterLayer.anchor` 支持 `auto`（宽半身自动贴底、高全身站立）、`stand`、`flush`。
+- **提示词与音色**：`script_format="skit"` 自动启用 `outline_skit.md` / `episode_skit.md`；`render_style="puppet"` 分镜自动启用 `storyboard_puppet.md`；`EdgeTTSProvider` 额外开放 `ja-JP-NanamiNeural`、`ja-JP-AoiNeural`、`ja-JP-MayuNeural`、`ja-JP-KeitaNeural` 四个日语神经音色。
+- **GPT-SoVITS WebAPI v2 适配器（`app/providers/tts/gptsovits.py`）**：`TTS_PROVIDER=gptsovits` 对接本地 `api_v2.py`（`POST /tts` + 可选 `/set_gpt_weights` & `/set_sovits_weights`），从 `GPTSOVITS_VOICES_JSON`（文件路径或内联 JSON，模板见 `gptsovits_voices.example.json`）读取各角色参考音频与语种配置，并将输出音频标准化为 16-bit 24 kHz 单声道 WAV 无缝接入 M2/M4/M7 时间轴。
+
+

@@ -66,8 +66,10 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
     cast = get_characters(engine, episode["project_id"])
     duration = project["target_duration_sec"]
     _, shot_max = shot_count_range(duration)
+    render_style = project.get("render_style") or "full_image"
+    template = "storyboard_puppet" if render_style == "puppet" else "storyboard"
     prompt = prompts.render(
-        "storyboard",
+        template,
         DRAMA_TITLE=project["title"],
         EPISODE_NO=episode["episode_no"],
         CHARACTERS=prompts.characters_block(cast),
@@ -112,7 +114,7 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
     )
 
     raw_shots: StoryboardOut = result.data  # type: ignore[assignment]
-    final = finalize_shots(raw_shots, duration)
+    final = finalize_shots(raw_shots, duration, render_style=render_style)
     warnings = list(final.warnings)
 
     stamp = utcnow()
@@ -127,7 +129,9 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
                 "shot_size": shot.shot_size.value,
                 "camera_move": shot.camera_move,
                 "visual_prompt": shot.visual_prompt,
-                "dialogue_json": [line.model_dump(mode="json") for line in shot.dialogue],
+                "dialogue_json": [
+                    line.model_dump(mode="json", exclude_none=True) for line in shot.dialogue
+                ],
                 "narration": shot.narration or None,
                 "importance": shot.importance.value,
                 "render_mode": shot.render_mode.value,
@@ -136,6 +140,12 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
                 "retry_count": 0,
                 "upgrade_reason": shot.upgrade_reason,
                 "tags": list(shot.tags),
+                "shot_type": shot.shot_type or render_style,
+                "background_key": shot.background,
+                "layers_json": [layer.model_dump(mode="json") for layer in shot.layers],
+                "transition_in": shot.transition_in,
+                "overlay": shot.overlay or "none",
+                "sfx_json": list(shot.sfx),
                 "created_at": stamp,
                 "updated_at": stamp,
             }

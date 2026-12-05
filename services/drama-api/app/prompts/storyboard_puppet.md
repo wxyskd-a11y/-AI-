@@ -1,0 +1,32 @@
+请把这集剧本拆成 **Q 版分层立绘动态漫（puppet）** 分镜表，输出 json 对象。画幅 {{ASPECT_RATIO}}，本集目标时长 {{TARGET_DURATION_SEC}} 秒。
+
+## 本集信息
+- 剧名：{{DRAMA_TITLE}}
+- 第 {{EPISODE_NO}} 集
+- 角色名单（`layers[].character` 与 `dialogue[].speaker` 只能引用这些名字）：{{CHARACTERS}}
+
+## 剧本
+{{SCRIPT_JSON|json}}
+
+## 分层立绘分镜要求
+- 平均每镜头 4～6 秒，拆 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头；`shot_no` 从 1 连续编号。
+- `shot_type` 默认填 `"puppet"`（分层立绘合成）；`background` 填简短稳定的场景背景 key（同场景多镜头复用同一个 key，如 `"花园入口"`）。
+- `layers` 是本镜出场的角色立绘数组（**每镜 1～3 人**），每项含：
+  - `character`：角色名
+  - `position`：`left` / `center` / `right` / `fg_left` / `fg_right`（过肩镜头把前景角色放 `fg_left` 或 `fg_right` 且 `view="back"`）
+  - `view`：`front` 或 `back`
+  - `expression`：只能从 `neutral / happy / smug / angry / sad / surprised / shy / thinking / panic` 中选
+  - `scale`：0.8～1.3（特写独镜可用 1.15～1.25）
+  - `enter`：`none / slide_left / slide_right / rise`（新出场或突然凑近时用滑入/升起）
+  - `anchor`：`auto`（或 `stand` / `flush`）
+- `dialogue` 每句含 `{speaker, text, emotion, expression}`，`expression` 取上面 9 类标准表情之一，单句不超过 18 字。
+- `transition_in` 取 `cut / fade_black / flash`（开场可用 `fade_black`，震惊/反转包袱可用 `flash`，日常对切用 `cut`）。
+- `overlay` 取 `halftone` 或 `none`（日常搞笑镜头推荐 `halftone` 半调网点边框）。
+- `sfx` 可选 0～2 个内置搞笑音效 key：`pop / boing / shock / sparkle / whoosh / bonk`（滑入配 `boing`，震惊配 `shock`，亮闪闪配 `sparkle`，吐槽配 `bonk`）。
+- `scene`、`shot_size`（{{SHOT_SIZES}}）、`camera_move`、`motion_preset`（{{MOTION_PRESETS}}）、`visual_prompt`（60～120 字，无文字、{{COMPOSITION}}）、`importance`（high 不超过 20%，最多 {{MAX_HIGH}} 镜）、`render_mode`、`tags` 照常填写。
+
+## 输出结构（json）
+{{SHOT_SCHEMA}}
+
+## 输出样例（仅示范结构）
+{"shots":[{"shot_no":1,"scene":"场景1 花园入口","shot_size":"medium","camera_move":"固定","visual_prompt":"中景，花园入口，小刻从右侧滑入递蜜饼，表情开心元气，画面无文字，{{COMPOSITION}}","dialogue":[{"speaker":"小刻","text":"要吃一个蜜饼吗！","emotion":"开心","expression":"happy"}],"narration":"","importance":"mid","render_mode":"still_motion","motion_preset":"static","tags":["开场","蜜饼"],"shot_type":"puppet","background":"花园入口","layers":[{"character":"小刻","position":"right","view":"front","expression":"happy","scale":1.0,"enter":"slide_right","anchor":"auto"}],"transition_in":"fade_black","overlay":"halftone","sfx":["boing"]}]}

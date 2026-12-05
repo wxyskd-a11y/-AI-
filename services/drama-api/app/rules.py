@@ -12,17 +12,21 @@ from dataclasses import dataclass, field
 from math import floor
 
 from app.models.script import (
+    CharacterLayer,
     EpisodeScript,
+    Expression,
     Importance,
     OutlineOut,
     RenderMode,
     Shot,
     StoryboardOut,
+    expression_for,
 )
-from app.project_config import DEFAULT_DURATION_SEC, shot_count_range
+from app.project_config import DEFAULT_DURATION_SEC, RenderStyle, shot_count_range
 
 HIGH_RATIO_CAP = 0.20
 MAX_TAGS = 4
+MAX_PUPPET_LAYERS = 3
 DIALOGUE_SOFT_LIMIT = 20
 
 
@@ -94,8 +98,26 @@ class FinalizeResult:
     downgraded: list[int] = field(default_factory=list)
 
 
+def _normalize_puppet_layers(layers: list[CharacterLayer]) -> list[CharacterLayer]:
+    seen: set[str] = set()
+    cleaned: list[CharacterLayer] = []
+    for layer in layers:
+        if layer.character in seen:
+            continue
+        seen.add(layer.character)
+        if layer.view == "back" and layer.position not in ("fg_left", "fg_right"):
+            pos = "fg_right" if layer.position == "right" else "fg_left"
+            layer = layer.model_copy(update={"position": pos})
+        cleaned.append(layer)
+        if len(cleaned) >= MAX_PUPPET_LAYERS:
+            break
+    return cleaned
+
+
 def finalize_shots(
-    out: StoryboardOut, target_duration_sec: int = DEFAULT_DURATION_SEC
+    out: StoryboardOut,
+    target_duration_sec: int = DEFAULT_DURATION_SEC,
+    render_style: RenderStyle = "full_image",
 ) -> FinalizeResult:
     """Enforce shot count, high ratio, render mode and tag hygiene."""
     warnings: list[str] = []
@@ -145,6 +167,36 @@ def finalize_shots(
             tags = tags[:MAX_TAGS]
         if tags != shot.tags:
             updates["tags"] = tags
+
+        effective_type = shot.shot_type or render_style
+        if shot.shot_type != effective_type:
+            updates["shot_type"] = effective_type
+        effective_overlay = (
+            shot.overlay
+            if shot.overlay is not None
+            else ("halftone" if effective_type == "puppet" else "none")
+        )
+        if shot.overlay != effective_overlay:
+            updates["overlay"] = effective_overlay
+        if effective_type == "puppet":
+            if not shot.background:
+                updates["background"] = shot.scene
+            layers = _normalize_puppet_layers(shot.layers)
+            if layers != shot.layers:
+                updates["layers"] = layers
+            if shot.dialogue:
+                new_dialogue = []
+                changed = False
+                for line in shot.dialogue:
+                    if line.expression is None:
+                        inferred = Expression(expression_for(line.emotion) or "neutral")
+                        new_dialogue.append(line.model_copy(update={"expression": inferred}))
+                        changed = True
+                    else:
+                        new_dialogue.append(line)
+                if changed:
+                    updates["dialogue"] = new_dialogue
+
         if updates:
             shots[position] = shot.model_copy(update=updates)
 

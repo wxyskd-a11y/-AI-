@@ -13,13 +13,22 @@ from pathlib import Path
 
 from app.providers.storage.base import StorageError
 from app.providers.video.base import has_mp4_header
+from app.services.audio_mix import SfxCue, build_sfx_track, mix_episode_audio
+from app.services.compositor import PuppetShotSpec, encode_puppet_segment
 
 FPS = 24
 SAMPLE_RATE = 48_000
 SAMPLES_PER_FRAME = SAMPLE_RATE // FPS
 SIZES = {"16:9": (1280, 720), "9:16": (720, 1280)}
+SIZES_1080P = {"16:9": (1920, 1080), "9:16": (1080, 1920)}
 MAX_OUTPUT_BYTES = 256 * 1024 * 1024
 MAX_RENDER_SECONDS = 25 * 60
+
+
+def resolution_for(aspect: str, output_resolution: str = "720p") -> tuple[int, int]:
+    if output_resolution == "1080p":
+        return SIZES_1080P[aspect]
+    return SIZES[aspect]
 
 
 class RenderError(RuntimeError):
@@ -33,6 +42,8 @@ class Caption:
     start: float
     end: float
     text: str
+    speaker: str | None = None
+    color: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,11 +51,13 @@ class RenderShot:
     number: int
     frames: int
     motion: str
-    image_url: str
+    image_url: str | None
     audio_url: str | None
     captions: tuple[Caption, ...]
     video_url: str | None = None
     wants_video: bool = False
+    puppet: PuppetShotSpec | None = None
+    sfx: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,13 +94,43 @@ def make_srt(captions: Iterable[Caption]) -> str:
     return "\n".join(blocks)
 
 
+def _ass_color(hex_rgb: str) -> str:
+    """Convert ``#RRGGBB`` to ASS ``&H00BBGGRR`` primary colour format."""
+    clean = hex_rgb.lstrip("#").upper()
+    if len(clean) != 6:
+        return "&H00FFFFFF"
+    r, g, b = clean[0:2], clean[2:4], clean[4:6]
+    return f"&H00{b}{g}{r}"
+
+
 def make_ass(captions: Iterable[Caption], width: int, height: int) -> str:
+    caption_list = list(captions)
     font = "Microsoft YaHei" if os.name == "nt" else "Noto Sans CJK SC"
     margin = width // 12
-    style = (
-        f"Style: Default,{font},38,&H00FFFFFF,&H000000FF,&H00000000,&H60000000,"
-        f"0,0,0,0,100,100,0,0,1,2.5,0.8,2,{margin},{margin},{round(height * 0.085)},1"
+    scale = min(width, height) / 720.0
+    base_size = round(38 * scale)
+    color_size = round(42 * scale)
+    base_outline = round(2.5 * scale, 1)
+    color_outline = round(3.5 * scale, 1)
+    default_style = (
+        f"Style: Default,{font},{base_size},&H00FFFFFF,&H000000FF,&H00000000,&H60000000,"
+        f"0,0,0,0,100,100,0,0,1,{base_outline},0.8,2,{margin},{margin},{round(height * 0.085)},1"
     )
+    styles = [default_style]
+    color_styles: dict[str, str] = {}
+    for cue in caption_list:
+        if cue.color:
+            norm = cue.color.upper()
+            if norm not in color_styles:
+                style_name = f"Color_{norm.lstrip('#')}"
+                color_styles[norm] = style_name
+                ass_col = _ass_color(norm)
+                v_margin = round(height * 0.075)
+                styles.append(
+                    f"Style: {style_name},{font},{color_size},{ass_col},"
+                    f"&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,"
+                    f"{color_outline},1.0,2,{margin},{margin},{v_margin},1"
+                )
     header = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -99,18 +142,19 @@ def make_ass(captions: Iterable[Caption], width: int, height: int) -> str:
         "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,"
         "Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,"
         "Alignment,MarginL,MarginR,MarginV,Encoding",
-        style,
+        *styles,
         "",
         "[Events]",
         "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
     ]
-    captions = [
+    events = [
         f"Dialogue: 0,{_clock(cue.start, srt=False)},{_clock(cue.end, srt=False)},"
-        f"Default,,0,0,0,,{_safe_text(cue.text)}"
-        for cue in captions
+        f"{color_styles.get(cue.color.upper(), 'Default') if cue.color else 'Default'},"
+        f",0,0,0,,{_safe_text(cue.text)}"
+        for cue in caption_list
         if round(cue.start * 100) < round(cue.end * 100)
     ]
-    return "\n".join([*header, *captions, ""])
+    return "\n".join([*header, *events, ""])
 
 
 def motion_filter(motion: str, frames: int, width: int, height: int) -> str:
@@ -271,11 +315,21 @@ def _pcm(directory: Path, samples: int, data: bytes | None) -> bytes:
 
 
 def render_files(
-    directory: Path, shots: list[RenderShot], aspect: str, read_asset: Callable[[str], bytes]
+    directory: Path,
+    shots: list[RenderShot],
+    aspect: str,
+    read_asset: Callable[[str], bytes],
+    *,
+    output_resolution: str = "720p",
+    bgm_url: str | None = None,
+    bgm_volume: float = 0.20,
+    sfx_urls: dict[str, str] | None = None,
 ) -> RenderedFiles:
-    width, height = SIZES[aspect]
+    width, height = resolution_for(aspect, output_resolution)
     entries = ["ffconcat version 1.0"]
     captions: list[Caption] = []
+    sfx_cues: list[SfxCue] = []
+    custom_sfx_map = sfx_urls or {}
     frame = 0
     used_video = 0
     fallback: list[int] = []
@@ -292,6 +346,7 @@ def render_files(
                 )
                 caps = ",ass=captions.ass"
             segment = f"segment-{index:04}.mp4"
+            audio_data = read_asset(shot.audio_url) if shot.audio_url else None
             used_clip = False
             if shot.video_url:
                 try:
@@ -312,17 +367,61 @@ def render_files(
             if not used_clip:
                 if shot.wants_video:
                     fallback.append(shot.number)
-                inputs = image_input(directory, read_asset(shot.image_url))
-                vf = motion_filter(shot.motion, shot.frames, width, height)
-                _encode_shot(directory, inputs, vf + caps, shot.frames, segment)
-            data = read_asset(shot.audio_url) if shot.audio_url else None
-            audio.writeframesraw(_pcm(directory, shot.frames * SAMPLES_PER_FRAME, data))
+                if shot.puppet is not None:
+                    encode_puppet_segment(
+                        directory,
+                        shot.puppet,
+                        shot.frames,
+                        width,
+                        height,
+                        FPS,
+                        caps,
+                        segment,
+                        read_asset,
+                        audio_bytes=audio_data,
+                    )
+                else:
+                    if not shot.image_url:
+                        raise RenderError("INVALID_RENDER_MEDIA")
+                    inputs = image_input(directory, read_asset(shot.image_url))
+                    vf = motion_filter(shot.motion, shot.frames, width, height)
+                    _encode_shot(directory, inputs, vf + caps, shot.frames, segment)
+            audio.writeframesraw(_pcm(directory, shot.frames * SAMPLES_PER_FRAME, audio_data))
             entries.extend((f"file {segment}", f"duration {shot.frames / FPS:.9f}"))
             offset = frame / FPS
             captions.extend(
-                Caption(offset + c.start, offset + c.end, c.text) for c in shot.captions
+                Caption(offset + c.start, offset + c.end, c.text, c.speaker, c.color)
+                for c in shot.captions
             )
+            for sfx_key in shot.sfx:
+                custom_url = custom_sfx_map.get(sfx_key)
+                custom_bytes = None
+                if custom_url:
+                    try:
+                        custom_bytes = read_asset(custom_url)
+                    except StorageError:
+                        custom_bytes = None
+                sfx_cues.append(SfxCue(offset_sec=offset, key=sfx_key, custom_bytes=custom_bytes))
             frame += shot.frames
+
+    bgm_bytes: bytes | None = None
+    if bgm_url:
+        try:
+            bgm_bytes = read_asset(bgm_url)
+        except StorageError:
+            bgm_bytes = None
+    sfx_wav = build_sfx_track(
+        directory, frame * SAMPLES_PER_FRAME, sfx_cues, sample_rate=SAMPLE_RATE
+    )
+    final_audio = mix_episode_audio(
+        directory,
+        directory / "timeline.wav",
+        frame / FPS,
+        bgm_bytes=bgm_bytes,
+        bgm_volume=bgm_volume,
+        sfx_wav=sfx_wav,
+        run_ffmpeg_fn=run_ffmpeg,
+    )
 
     (directory / "concat.ffconcat").write_text("\n".join(entries) + "\n", encoding="ascii")
     video, subtitle = directory / "episode.mp4", directory / "episode.srt"
@@ -335,7 +434,7 @@ def render_files(
         "-i",
         "concat.ffconcat",
         "-i",
-        "timeline.wav",
+        final_audio.name,
         "-map",
         "0:v:0",
         "-map",
@@ -345,7 +444,7 @@ def render_files(
         "-c:a",
         "aac",
         "-b:a",
-        "128k",
+        "192k" if (bgm_bytes or sfx_wav) else "128k",
         "-movflags",
         "+faststart",
         video.name,

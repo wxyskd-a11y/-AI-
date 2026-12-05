@@ -14,7 +14,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.project_config import DEFAULT_DURATION_SEC, AspectRatio, ContentMode
+from app.project_config import (
+    DEFAULT_DURATION_SEC,
+    AspectRatio,
+    ContentMode,
+    OutputResolution,
+    RenderStyle,
+    ScriptFormat,
+)
 
 # --------------------------------------------------------------------------- #
 # Enumerations
@@ -158,6 +165,159 @@ def _norm(value: Any, aliases: dict[str, str], allowed: tuple[str, ...], field: 
     return key
 
 
+def _norm_or(value: Any, aliases: dict[str, str], allowed: tuple[str, ...], default: Any) -> Any:
+    """Like :func:`_norm` but fall back to ``default`` instead of failing validation."""
+    if value is None:
+        return default
+    result = _norm(value, aliases, allowed, "")
+    return result if result in allowed else default
+
+
+# --------------------------------------------------------------------------- #
+# M7 puppet (layered sprite) vocabulary
+# --------------------------------------------------------------------------- #
+
+
+class Expression(str, Enum):
+    neutral = "neutral"
+    happy = "happy"
+    smug = "smug"
+    angry = "angry"
+    sad = "sad"
+    surprised = "surprised"
+    shy = "shy"
+    thinking = "thinking"
+    panic = "panic"
+
+
+EXPRESSIONS: tuple[str, ...] = tuple(item.value for item in Expression)
+
+#: Substring hints, checked in order, mapping a free-form Chinese/English emotion to a sprite.
+_EXPRESSION_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("panic", ("慌", "惊恐", "害怕", "恐惧", "紧张", "panic", "scared", "afraid")),
+    ("surprised", ("惊", "震惊", "诧异", "疑惑", "困惑", "愣", "surprise", "shock", "confus")),
+    ("smug", ("得意", "坏笑", "傲娇", "狡黠", "自信", "调皮", "smug", "proud", "tease")),
+    ("angry", ("怒", "生气", "恼", "不满", "气愤", "嫌弃", "angry", "mad", "annoy")),
+    ("sad", ("伤心", "难过", "委屈", "哭", "失落", "沮丧", "悲", "sad", "cry")),
+    ("shy", ("害羞", "脸红", "羞", "腼腆", "shy", "blush")),
+    ("thinking", ("思考", "沉思", "怀疑", "犹豫", "冷静", "think", "doubt", "calm")),
+    ("happy", ("开心", "高兴", "笑", "喜", "兴奋", "愉快", "欢", "happy", "joy", "excit")),
+    ("neutral", ("平静", "普通", "中性", "淡定", "无奈", "neutral", "normal")),
+)
+
+
+def expression_for(value: Any) -> str | None:
+    """Best-effort mapping of an emotion label to one of :data:`EXPRESSIONS`."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().lower()
+    if text in EXPRESSIONS:
+        return text
+    for expression, hints in _EXPRESSION_HINTS:
+        if any(hint in text for hint in hints):
+            return expression
+    return None
+
+
+LayerPosition = Literal["left", "center", "right", "fg_left", "fg_right"]
+LAYER_POSITIONS: tuple[str, ...] = ("left", "center", "right", "fg_left", "fg_right")
+_POSITION_ALIASES = {
+    "左": "left",
+    "左侧": "left",
+    "中": "center",
+    "中间": "center",
+    "居中": "center",
+    "middle": "center",
+    "右": "right",
+    "右侧": "right",
+    "前景左": "fg_left",
+    "左前景": "fg_left",
+    "foreground_left": "fg_left",
+    "前景右": "fg_right",
+    "右前景": "fg_right",
+    "foreground_right": "fg_right",
+}
+LayerEnter = Literal["none", "slide_left", "slide_right", "rise"]
+LayerAnchor = Literal["auto", "stand", "flush"]
+_ENTER_ALIASES = {
+    "从左滑入": "slide_left",
+    "左滑入": "slide_left",
+    "从右滑入": "slide_right",
+    "右滑入": "slide_right",
+    "升起": "rise",
+    "弹出": "rise",
+    "pop": "rise",
+    "无": "none",
+}
+ShotType = Literal["full_image", "puppet"]
+Transition = Literal["cut", "fade_black", "flash"]
+_TRANSITION_ALIASES = {
+    "硬切": "cut",
+    "切": "cut",
+    "黑场": "fade_black",
+    "淡入": "fade_black",
+    "fade": "fade_black",
+    "闪白": "flash",
+    "white": "flash",
+}
+OverlayKind = Literal["none", "halftone"]
+
+
+class CharacterLayer(BaseModel):
+    """One character sprite placed in a puppet shot."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    character: str = Field(min_length=1, max_length=20)
+    position: LayerPosition = "center"
+    view: Literal["front", "back"] = "front"
+    expression: Expression = Expression.neutral
+    scale: float = 1.0
+    enter: LayerEnter = "none"
+    flip: bool = False
+    anchor: LayerAnchor = "auto"
+
+    @field_validator("anchor", mode="before")
+    @classmethod
+    def _norm_anchor(cls, value: Any) -> Any:
+        aliases = {"自动": "auto", "站立": "stand", "贴底": "flush", "半身": "flush"}
+        return _norm_or(value, aliases, ("auto", "stand", "flush"), "auto")
+
+    @field_validator("position", mode="before")
+    @classmethod
+    def _norm_position(cls, value: Any) -> Any:
+        return _norm_or(value, _POSITION_ALIASES, LAYER_POSITIONS, "center")
+
+    @field_validator("enter", mode="before")
+    @classmethod
+    def _norm_enter(cls, value: Any) -> Any:
+        if value is None:
+            return "none"
+        return _norm_or(
+            value, _ENTER_ALIASES, ("none", "slide_left", "slide_right", "rise"), "none"
+        )
+
+    @field_validator("view", mode="before")
+    @classmethod
+    def _norm_view(cls, value: Any) -> Any:
+        aliases = {"正面": "front", "背面": "back", "背影": "back", "rear": "back"}
+        return _norm_or(value, aliases, ("front", "back"), "front")
+
+    @field_validator("expression", mode="before")
+    @classmethod
+    def _norm_expression(cls, value: Any) -> Any:
+        return expression_for(value) or "neutral"
+
+    @field_validator("scale", mode="before")
+    @classmethod
+    def _clamp_scale(cls, value: Any) -> Any:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return 1.0
+        return min(1.6, max(0.5, number))
+
+
 # --------------------------------------------------------------------------- #
 # HTTP request / response envelopes
 # --------------------------------------------------------------------------- #
@@ -174,6 +334,9 @@ class OutlineRequest(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
     target_duration_sec: int = Field(default=DEFAULT_DURATION_SEC, gt=0, strict=True)
     content_mode: ContentMode = "original"
+    render_style: RenderStyle = "full_image"
+    output_resolution: OutputResolution = "720p"
+    script_format: ScriptFormat = "serial"
 
 
 class EpisodeIdRequest(BaseModel):
@@ -308,6 +471,13 @@ class DialogueLine(BaseModel):
     speaker: str = Field(min_length=1, max_length=20)
     text: str = Field(min_length=1, max_length=120)
     emotion: str = Field(min_length=1, max_length=20)
+    #: Sprite expression shown while this line is spoken (M7 puppet shots).
+    expression: Expression | None = None
+
+    @field_validator("expression", mode="before")
+    @classmethod
+    def _norm_expression(cls, value: Any) -> Any:
+        return expression_for(value)
 
 
 class Shot(BaseModel):
@@ -325,6 +495,56 @@ class Shot(BaseModel):
     motion_preset: MotionPreset = MotionPreset.static
     tags: list[str] = Field(default_factory=list, max_length=8)
     upgrade_reason: str | None = None
+    # M7 puppet fields; ``None`` means "use the project render style default".
+    shot_type: ShotType | None = None
+    background: str | None = Field(default=None, max_length=40)
+    layers: list[CharacterLayer] = Field(default_factory=list, max_length=6)
+    transition_in: Transition = "cut"
+    overlay: OverlayKind | None = None
+    sfx: list[str] = Field(default_factory=list, max_length=4)
+
+    @field_validator("sfx", mode="before")
+    @classmethod
+    def _norm_sfx(cls, value: Any) -> Any:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [
+                part.strip().lower() for part in value.replace("，", ",").split(",") if part.strip()
+            ]
+        if isinstance(value, list):
+            return [str(part).strip().lower() for part in value if str(part).strip()]
+        return []
+
+    @field_validator("shot_type", mode="before")
+    @classmethod
+    def _norm_shot_type(cls, value: Any) -> Any:
+        aliases = {"立绘": "puppet", "分层": "puppet", "layered": "puppet", "整图": "full_image"}
+        if value in (None, ""):
+            return None
+        return _norm_or(value, aliases, ("full_image", "puppet"), None)
+
+    @field_validator("background", mode="before")
+    @classmethod
+    def _norm_background(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.strip()
+        return value or None
+
+    @field_validator("transition_in", mode="before")
+    @classmethod
+    def _norm_transition(cls, value: Any) -> Any:
+        if value in (None, ""):
+            return "cut"
+        return _norm_or(value, _TRANSITION_ALIASES, ("cut", "fade_black", "flash"), "cut")
+
+    @field_validator("overlay", mode="before")
+    @classmethod
+    def _norm_overlay(cls, value: Any) -> Any:
+        if value in (None, ""):
+            return None
+        aliases = {"网点": "halftone", "半调": "halftone", "无": "none"}
+        return _norm_or(value, aliases, ("none", "halftone"), None)
 
     @field_validator("shot_size", mode="before")
     @classmethod

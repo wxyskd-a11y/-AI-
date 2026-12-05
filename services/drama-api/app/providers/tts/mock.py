@@ -61,7 +61,14 @@ class MockTTSProvider:
         )
 
 
-def build_tts_provider(name: str):
+def build_tts_provider(
+    name: str,
+    *,
+    gptsovits_base_url: str = "http://127.0.0.1:9880",
+    gptsovits_voices_json: str | None = None,
+    gptsovits_default_text_lang: str = "zh",
+    gptsovits_timeout_sec: int = 120,
+):
     """Select an adapter by the ``TTS_PROVIDER`` setting."""
     normalized = name.strip().lower()
     if normalized == "mock":
@@ -70,7 +77,18 @@ def build_tts_provider(name: str):
         from app.providers.tts.edge import EdgeTTSProvider
 
         return EdgeTTSProvider()
-    raise ValueError(f"不支持的 TTS_PROVIDER：{name}（可选 mock / edge）")
+    if normalized == "gptsovits":
+        from app.providers.tts.gptsovits import GPTSoVitsTTSProvider, load_voice_profiles
+
+        profiles = load_voice_profiles(
+            gptsovits_voices_json, default_text_lang=gptsovits_default_text_lang
+        )
+        return GPTSoVitsTTSProvider(
+            base_url=gptsovits_base_url,
+            profiles=profiles,
+            timeout_sec=float(gptsovits_timeout_sec),
+        )
+    raise ValueError(f"不支持的 TTS_PROVIDER：{name}（可选 mock / edge / gptsovits）")
 
 
 __all__ = ["MockTTSProvider", "build_tts_provider"]

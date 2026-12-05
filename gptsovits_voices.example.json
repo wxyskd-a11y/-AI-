@@ -1,0 +1,18 @@
+{
+  "ceobe_jp": {
+    "label": "小刻（日语参考音色）",
+    "ref_audio_path": "D:/GPT-SoVITS/refs/ceobe_ref.wav",
+    "prompt_text": "ここに参照音声の日本語セリフを入力",
+    "prompt_lang": "ja",
+    "text_lang": "ja",
+    "speed_factor": 1.0
+  },
+  "texas_jp": {
+    "label": "德克萨斯（日语参考音色）",
+    "ref_audio_path": "D:/GPT-SoVITS/refs/texas_ref.wav",
+    "prompt_text": "ここに参照音声の日本語セリフを入力",
+    "prompt_lang": "ja",
+    "text_lang": "ja",
+    "speed_factor": 0.98
+  }
+}

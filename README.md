@@ -292,6 +292,31 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/reviews
 - `stage="images"` 检出坏图（或人工驳回手动指定 `flagged_shots`）后，可直接调用 M3 `POST /image/generate` 传 `shot_nos: flagged_shots` 只重画坏镜。
 - `stage="final"` 审批通过后自动把 `episodes.status` 推进为 `approved`（驳回为 `rejected`）；运行 `make smoke-m6` 可在本地真实 Postgres + MinIO + FFmpeg 上验证三段审查与人工审批全链路。
 
+## M7：分层立绘合成器（Q 版动态漫 MVP）
+
+针对「游戏截图背景 + 透明底 Q 版立绘 + 表情切换 + 分色字幕」类二创动态漫风格，M7 在保留原有 M3/M4 整图运镜流程（默认 `render_style="full_image"`）的前提下，新增 `render_style="puppet"` 分层合成管线（迁移 `0009_puppet.sql`）：
+
+- **分镜扩展**：`POST /script/outline` 支持 `render_style="puppet"`；`Shot` 新增 `shot_type`、`background`、`layers`（`character` / `position` / `view` / `expression` / `scale` / `enter` / `flip`，每镜最多 3 人、`back` 自动置入前景过肩位）、`transition_in`（`cut` / `fade_black` / `flash`）、`overlay`（`none` / `halftone`）；`DialogueLine` 新增 `expression`（自动从中文 `emotion` 映射至 9 类标准表情）。
+- **素材与样式接口**：
+  - `PUT /characters/{id}/sprites/{expression}` / `GET /characters/{id}/sprites`：上传/查询角色透明底立绘（支持 `front`/`back` 与 `base`/`mouth_open`/`eyes_closed` 差分；支持可选 `auto_cutout=true` 调用本机 `REMBG_BIN` + `isnet-anime` 自动抠图，以及 `outline_px` 自动加白色贴纸描边与裁切多余透明边距）
+  - `PATCH /characters/{id}/style`：设置角色专属字幕颜色（`#RRGGBB`）
+  - `PUT /projects/{id}/backgrounds/{key}` / `GET /projects/{id}/backgrounds`：上传/查询可跨镜头复用的无人物空镜背景
+  - `PATCH /episodes/{id}/shots/{shot_no}/puppet`：手动调整单镜分层排布
+- **图层合成器（`app/services/compositor.py`）**：新增 `pillow` 依赖，在内存中逐帧合成背景 + 角色立绘并通过管道直出 FFmpeg 编码（支持入场回弹滑入、待机呼吸、按台词时间轴自动切表情、基于 WAV 帧 RMS 的张嘴口型、自然眨眼、惊恐/生气抖动、半调网点叠层、黑场/闪白淡入与按说话人分色的 ASS 字幕）。`shot_type="puppet"` 镜头无需先跑 M3 整图生图即可直接提交 `POST /render/episode`。
+
+## M8：同画风 AI 批量生立绘差分 + BGM/音效混音 + 1080p + 搞笑短剧模板
+
+在 M7 基础上补齐生产闭环（迁移 `0010_puppet_audio_and_style.sql`）：
+
+- **画风参考与异步批量生立绘**：
+  - `PUT /projects/{id}/style-ref`：上传项目级画风参考图（默认画风锚点锁定为 2.2 头身全身站姿、哑光平涂赛璐璐、深炭黑实线与细米白贴纸描边）。
+  - `POST /characters/{id}/sprites/generate` / `GET /puppet/sprite-tasks/{task_id}`：异步批量生成角色的多表情/口眼差分立绘，自动向 Gemini 注入「画风参考 + 角色官方立绘参考 + 同表情基准立绘（用于 `mouth_open`/`eyes_closed`）」，生成后可选串联本机 `rembg (isnet-anime)` 抠图与白描边直接入库，并写入 `llm_calls` 记账。
+- **BGM 自动闪避 + 音效 + 1080p + 贴底锚点**：
+  - `PUT /projects/{id}/bgm` 上传 BGM（WAV/MP3/OGG/M4A），渲染时通过 FFmpeg `sidechaincompress` 在角色说话时自动压低背景音乐；`PUT /projects/{id}/sfx/{key}` 上传自定义音效，同时内置 6 种零依赖喜剧音效（`pop` / `boing` / `shock` / `sparkle` / `whoosh` / `bonk`）。
+  - `PATCH /projects/{id}/settings` 或 `POST /script/outline` 支持 `output_resolution="1080p"`（1920×1080 / 1080×1920，ASS 字幕字号与描边按分辨率等比缩放）与 `script_format="skit"`（自动切换 1～2 分钟搞笑小剧场大纲/剧本与分层分镜提示词）。
+  - 合成器新增 `anchor="auto"|"stand"|"flush"`，自动把半身 Q 版贴紧画面底边，全身站姿立绘自然踩在地面上；Edge TTS 同步补充 4 个日语神经音色（`ja-JP-NanamiNeural` / `ja-JP-AoiNeural` / `ja-JP-MayuNeural` / `ja-JP-KeitaNeural`）。
+- **本地 GPT-SoVITS WebAPI v2 适配器**：设置 `TTS_PROVIDER=gptsovits`、`GPTSOVITS_BASE_URL=http://127.0.0.1:9880`、`GPTSOVITS_VOICES_JSON=gptsovits_voices.example.json` 即可直接调用本地 `api_v2.py` 的 `/tts`（支持按角色参考音频、中/日文跨语种或同语种推理、可选每角色自动切换 GPT/SoVITS 权重，并经 FFmpeg 自动标准化为 24 kHz 单声道 WAV）。
+
 ## 在 GitHub 上使用
 
 GitHub 仓库存储代码，Actions 运行临时验收环境；它们不提供常驻 Docker 服务托管。

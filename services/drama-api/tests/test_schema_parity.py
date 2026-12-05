@@ -59,6 +59,19 @@ def test_columns_match(table_name):
         "error",
         "prompt_sha",
         "episode_id",
+        "render_style",
+        "subtitle_color",
+        "shot_type",
+        "background_key",
+        "layers_json",
+        "transition_in",
+        "overlay",
+        "style_ref_url",
+        "bgm_url",
+        "bgm_volume",
+        "output_resolution",
+        "script_format",
+        "sfx_json",
     }
     assert extra <= allowed_extra
 
