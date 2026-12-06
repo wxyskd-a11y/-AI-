@@ -78,7 +78,7 @@ class GeminiImageProvider:
         for ref in request.ref_images:
             if ref.role == "style":
                 hint = (
-                    "画风参考图（仅严格复刻此图的 Q 版头身比、线稿、平涂上色与贴纸白边，"
+                    "画风参考图（严格复刻此图的官方立绘人体比例、线稿与上色质感，"
                     f"替换人物造型）：{ref.name}"
                 )
             elif ref.role == "base_sprite":

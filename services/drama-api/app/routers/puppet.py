@@ -237,7 +237,7 @@ def patch_shot_puppet(
 @router.put(
     "/projects/{project_id}/style-ref",
     response_model=StyleRefUploadResponse,
-    summary="上传项目级画风参考图（供 AI 批量生成同画风 Q 版立绘差分）",
+    summary="上传项目级画风参考图（供 AI 批量生成同画风官方比例立绘差分）",
     responses=_ERRORS,
 )
 def upload_style_ref(
@@ -316,7 +316,7 @@ def patch_project_settings(
     "/characters/{character_id}/sprites/generate",
     response_model=SpriteTaskResponse,
     status_code=202,
-    summary="异步调用生图适配器（画风+角色参考）批量生成多表情 Q 版立绘，可选自动抠图描边",
+    summary="异步调用生图适配器（画风+官方立绘参考）批量生成多表情角色立绘，可选自动抠图",
     responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
 )
 def generate_sprites(

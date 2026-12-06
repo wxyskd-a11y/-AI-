@@ -67,7 +67,7 @@ class PuppetShotSpec:
 
 
 def ease_out_back(t: float, overshoot: float = 1.70158) -> float:
-    """Smooth deceleration with a playful overshoot used for chibi slide-ins."""
+    """Smooth deceleration with a subtle overshoot used for sprite slide-ins."""
     t = max(0.0, min(1.0, t))
     c3 = overshoot + 1.0
     return 1.0 + c3 * ((t - 1.0) ** 3) + overshoot * ((t - 1.0) ** 2)

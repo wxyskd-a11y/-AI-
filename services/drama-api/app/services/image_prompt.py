@@ -13,12 +13,11 @@ _FAN_CONSISTENCY_RULE = (
 _NO_TEXT_RULE = "硬性禁止：画面中不得出现任何文字、字幕、对话气泡、水印、Logo 或乱码招牌。"
 _SAFE_MARGIN_RULE = "人物主体不要贴边构图，四边预留约 15% 安全区以便后期运镜推拉摇移。"
 
-#: Default Q-version sticker art style locked from the user's flat-cel chibi reference.
+#: Default official anime/Arknights character standing art style (normal proportions).
 DEFAULT_PUPPET_STYLE_PROMPT = (
-    "2.2 头身全身站姿 Q 版二次元贴纸立绘，微侧 3/4 视角，大而蓬松的头发与兽耳、紧凑身躯配短腿"
-    "厚底靴；均匀清晰的深炭黑实线描边，哑光平涂赛璐璐上色（低反光暖复古色调，头发采用利落"
-    "几何块状高光，仅单层干净暗部，不用厚涂与过度渐变）；角色外轮廓紧贴一圈均匀细米白色贴纸"
-    "描边；背景为纯平深靛蓝色（#1B1A40），不画复杂地景或文字，人物完整居中并四边留白，便于自动抠图。"
+    "官方原版正常头身比二次元角色立绘，严格保持原作真实人体比例、精致清晰线稿与通透细腻的动画插画上色质感；"
+    "单人半身至全身立绘，构图干净居中，不添加贴纸白边、文字或复杂背景装饰；"
+    "背景为纯平深靛蓝色（#1B1A40），人物完整居中并四边留白，便于抠图并与 AVG 剧情背景自然融合。"
 )
 
 _EXPRESSION_PROMPTS: dict[str, str] = {
@@ -147,10 +146,10 @@ def build_sprite_prompt(
     has_char_ref: bool = False,
     has_style_ref: bool = False,
 ) -> str:
-    """Assemble a puppet sprite prompt combining character identity + locked chibi art style."""
+    """Assemble a puppet sprite prompt combining character identity and official art style."""
     style_notes = (project.get("style_notes") or "").strip() or DEFAULT_PUPPET_STYLE_PROMPT
     sections = [
-        f"角色 Q 版分层立绘：{character['name']}",
+        f"角色官方比例分层立绘：{character['name']}",
         f"外貌锚点：{character.get('appearance_prompt') or character['name']}",
         f"视角与姿势：{_VIEW_PROMPTS.get(view, _VIEW_PROMPTS['front'])}",
         f"表情要求：{_EXPRESSION_PROMPTS.get(expression, _EXPRESSION_PROMPTS['neutral'])}",
@@ -159,13 +158,13 @@ def build_sprite_prompt(
     ]
     if has_char_ref:
         sections.append(
-            "角色一致性：已提供角色官方立绘参考图，必须严格保留其发色、发型、耳/尾等种族特征、"
-            "瞳色与核心服装剪裁（省略过于繁杂的背后重型武器以保持轮廓干净）。"
+            "角色一致性：已提供角色官方立绘参考图，必须严格保留其官方原版人体比例、五官画风、"
+            "发色发型、耳/尾等种族特征、瞳色与核心服装细节（可省略过于遮挡构图的背后大型特效）。"
         )
     if has_style_ref:
         sections.append(
-            "画风一致性：已提供画风参考图，请严格复刻参考图的头身比（约 2.2 头身全身站姿）、"
-            "线稿粗细、哑光平涂赛璐璐上色、几何发丝高光与细米白贴纸描边，仅替换人物造型。"
+            "画风一致性：已提供画风参考图，请严格复刻参考图的官方立绘人体比例、"
+            "线稿粗细与上色质感，仅替换人物造型。"
         )
     if project.get("content_mode") == "fan":
         sections.append(_FAN_CONSISTENCY_RULE)
@@ -180,7 +179,7 @@ def build_background_prompt(project: dict, scene_description: str) -> str:
     sections = [
         f"无人物空镜场景背景板（{aspect_ratio}）：{scene_description.strip()}",
         "构图要求：画面中绝对不要出现任何人物或角色剪影，透视干净平稳，光线与色调统一，"
-        "预留前景摆放 Q 版角色立绘的空间。",
+        "预留前景摆放角色官方立绘的空间。",
     ]
     if style_notes:
         sections.append(f"画风参考：{style_notes}")

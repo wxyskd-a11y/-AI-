@@ -1,4 +1,4 @@
-请把这集剧本拆成 **Q 版分层立绘动态漫（puppet）** 分镜表，输出 json 对象。画幅 {{ASPECT_RATIO}}，本集目标时长 {{TARGET_DURATION_SEC}} 秒。
+请把这集剧本拆成 **官方立绘分层动态漫（puppet）** 分镜表，输出 json 对象。画幅 {{ASPECT_RATIO}}，本集目标时长 {{TARGET_DURATION_SEC}} 秒。
 
 ## 本集信息
 - 剧名：{{DRAMA_TITLE}}

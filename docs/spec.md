@@ -563,7 +563,7 @@ M6 提供零额外付费 API 成本的本地硬规则自动质检与人工审批
 
 ## 范围与新增依赖
 
-M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「无人物背景板 + 透明底角色立绘差分 + 分色字幕」的 Q 版二创动态漫。原有 `render_style="full_image"` 行为保持完全兼容。
+M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「无人物背景板 + 透明底角色官方立绘差分 + 分色字幕」的二创动态漫。原有 `render_style="full_image"` 行为保持完全兼容。
 
 - **新增依赖**：`pillow>=11,<13`（已锁入 `uv.lock` 与 `requirements.txt`），用于 RGBA 透明立绘解码、缩放、边界裁剪 alpha 合成与半调网点叠加，避免手写复杂 FFmpeg `overlay` 表达式。
 

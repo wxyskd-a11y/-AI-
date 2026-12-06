@@ -55,7 +55,7 @@ from app.services.sprite_tasks import SpriteWorker
 
 
 def _rgba_png(width: int, height: int, fill: tuple[int, int, int, int]) -> bytes:
-    """Create a transparent RGBA PNG with a colored chibi silhouette in the center."""
+    """Create a transparent RGBA PNG with a colored sprite silhouette in the center."""
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     pad_x, pad_y = width // 6, height // 8
@@ -671,6 +671,8 @@ def test_build_sprite_and_background_prompts():
         has_style_ref=True,
     )
     assert DEFAULT_PUPPET_STYLE_PROMPT in prompt
+    assert "官方原版正常头身比" in prompt
+    assert "Q 版" not in prompt and "Q版" not in prompt and "2.2 头身" not in prompt
     assert "刻俄柏" in prompt
     assert "嘴巴改为清晰张开" in prompt
     assert "画风参考图" in prompt
@@ -689,7 +691,7 @@ def test_gemini_payload_distinguishes_style_char_and_base_refs():
         aspect_ratio="1:1",
         purpose="character_sprite",
         ref_images=[
-            RefImage(name="Q版画风", data=png, content_type="image/png", role="style"),
+            RefImage(name="官方立绘画风", data=png, content_type="image/png", role="style"),
             RefImage(name="刻俄柏", data=png, content_type="image/png", role="character"),
             RefImage(name="基准立绘", data=png, content_type="image/png", role="base_sprite"),
         ],
@@ -812,7 +814,7 @@ def test_builtin_sfx_and_skit_puppet_prompts_and_jp_voices(tmp_path):
         "GENRE": "二次元日常搞笑",
         "PREMISE": "小刻想吃蜜饼",
         "EPISODE_COUNT": 1,
-        "STYLE_NOTES": "Q版贴纸风",
+        "STYLE_NOTES": "明日方舟官方立绘风",
         "CHARACTER_MIN": 2,
         "CHARACTER_MAX": 4,
         "OUTLINE_SCHEMA": "{}",

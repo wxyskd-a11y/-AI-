@@ -292,9 +292,9 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/reviews
 - `stage="images"` 检出坏图（或人工驳回手动指定 `flagged_shots`）后，可直接调用 M3 `POST /image/generate` 传 `shot_nos: flagged_shots` 只重画坏镜。
 - `stage="final"` 审批通过后自动把 `episodes.status` 推进为 `approved`（驳回为 `rejected`）；运行 `make smoke-m6` 可在本地真实 Postgres + MinIO + FFmpeg 上验证三段审查与人工审批全链路。
 
-## M7：分层立绘合成器（Q 版动态漫 MVP）
+## M7：分层立绘合成器（官方立绘动态漫 MVP）
 
-针对「游戏截图背景 + 透明底 Q 版立绘 + 表情切换 + 分色字幕」类二创动态漫风格，M7 在保留原有 M3/M4 整图运镜流程（默认 `render_style="full_image"`）的前提下，新增 `render_style="puppet"` 分层合成管线（迁移 `0009_puppet.sql`）：
+针对「游戏 AVG 剧情背景 + 透明底官方角色立绘 + 表情切换 + 分色字幕」类二创动态漫风格，M7 在保留原有 M3/M4 整图运镜流程（默认 `render_style="full_image"`）的前提下，新增 `render_style="puppet"` 分层合成管线（迁移 `0009_puppet.sql`）：
 
 - **分镜扩展**：`POST /script/outline` 支持 `render_style="puppet"`；`Shot` 新增 `shot_type`、`background`、`layers`（`character` / `position` / `view` / `expression` / `scale` / `enter` / `flip`，每镜最多 3 人、`back` 自动置入前景过肩位）、`transition_in`（`cut` / `fade_black` / `flash`）、`overlay`（`none` / `halftone`）；`DialogueLine` 新增 `expression`（自动从中文 `emotion` 映射至 9 类标准表情）。
 - **素材与样式接口**：
@@ -323,12 +323,12 @@ curl http://localhost:8000/episodes/<EPISODE_ID>/reviews
 在 M7 基础上补齐生产闭环（迁移 `0010_puppet_audio_and_style.sql`）：
 
 - **画风参考与异步批量生立绘**：
-  - `PUT /projects/{id}/style-ref`：上传项目级画风参考图（默认画风锚点锁定为 2.2 头身全身站姿、哑光平涂赛璐璐、深炭黑实线与细米白贴纸描边）。
+  - `PUT /projects/{id}/style-ref`：上传项目级画风参考图（默认画风锚点为官方原版正常头身比二次元立绘风格，与 PRTS 官方立绘保持比例和质感统一）。
   - `POST /characters/{id}/sprites/generate` / `GET /puppet/sprite-tasks/{task_id}`：异步批量生成角色的多表情/口眼差分立绘，自动向 Gemini 注入「画风参考 + 角色官方立绘参考 + 同表情基准立绘（用于 `mouth_open`/`eyes_closed`）」，生成后可选串联本机 `rembg (isnet-anime)` 抠图与白描边直接入库，并写入 `llm_calls` 记账。
 - **BGM 自动闪避 + 音效 + 1080p + 贴底锚点**：
   - `PUT /projects/{id}/bgm` 上传 BGM（WAV/MP3/OGG/M4A），渲染时通过 FFmpeg `sidechaincompress` 在角色说话时自动压低背景音乐；`PUT /projects/{id}/sfx/{key}` 上传自定义音效，同时内置 6 种零依赖喜剧音效（`pop` / `boing` / `shock` / `sparkle` / `whoosh` / `bonk`）。
   - `PATCH /projects/{id}/settings` 或 `POST /script/outline` 支持 `output_resolution="1080p"`（1920×1080 / 1080×1920，ASS 字幕字号与描边按分辨率等比缩放）与 `script_format="skit"`（自动切换 1～2 分钟搞笑小剧场大纲/剧本与分层分镜提示词）。
-  - 合成器新增 `anchor="auto"|"stand"|"flush"`，自动把半身 Q 版贴紧画面底边，全身站姿立绘自然踩在地面上；Edge TTS 同步补充 2 个实测可用日语神经音色（`ja-JP-NanamiNeural` / `ja-JP-KeitaNeural`）。
+  - 合成器新增 `anchor="auto"|"stand"|"flush"`，自动把半身官方立绘贴紧画面底边，全身站姿立绘自然踩在地面上；Edge TTS 同步补充 2 个实测可用日语神经音色（`ja-JP-NanamiNeural` / `ja-JP-KeitaNeural`）。
 - **本地 GPT-SoVITS WebAPI v2 适配器**：设置 `TTS_PROVIDER=gptsovits`、`GPTSOVITS_BASE_URL=http://127.0.0.1:9880`、`GPTSOVITS_VOICES_JSON=gptsovits_voices.example.json` 即可直接调用本地 `api_v2.py` 的 `/tts`（支持按角色参考音频、中/日文跨语种或同语种推理、可选每角色自动切换 GPT/SoVITS 权重，并经 FFmpeg 自动标准化为 24 kHz 单声道 WAV）。
 
 ## 成片 AI 审查与人工审核
