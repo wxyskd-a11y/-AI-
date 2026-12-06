@@ -685,3 +685,13 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 - `PUT /episodes/{episode_id}/shots/{shot_no}/image`：接收 ≤10 MiB Base64 PNG/JPEG/WEBP 及 `source`（默认 `chatgpt_plus`），在确认无活跃渲染/视频任务后上传至 MinIO `shot_image_key`、登记 `shot_image` 资产并推进 `shots.status="image_done"`，跳过 Gemini M3 生图。
 - `scripts/cg_import_watcher.py`：零新增依赖、仅允许环回 `127.0.0.1`，先写出 `CG_提示词清单.md` 到本地目录（默认 `~/Pictures/AI短剧CG/<episode_id>`），随后监听保存的 `shot_XX.png` / `第X镜.png`，写入稳定后按 SHA-256 去重自动上传绑定。
 - 零新增第三方依赖（沿用 `httpx` 与标准库）。
+
+---
+
+## M9：立绘道具图层、漫画氛围特效与本机可扩展素材库（`0016_puppet_props_and_fx.sql`）
+
+- **数据迁移**：`0016_puppet_props_and_fx.sql` 放宽 `shots.overlay` 枚举约束以支持内置氛围特效及自定义特效 key，并新增 `shots.props_json`（JSONB 数组）。
+- **角色漫画特效（`layers[].fx`）**：内置 7 种程序化逐帧动画图标（`anger`、`sweat`、`shock`、`sparkle`、`gloom` 含角色社死暗化、`question`、`heart`），并支持自定义透明 PNG/WEBP 特效贴图。
+- **全屏氛围/吐槽特效（`shots.overlay`）**：在 `none` / `halftone` 基础上新增 `speed_lines`（动态辐射集中线）、`spotlight`（追随说话人的聚光灯）、`grayscale`（黑白失色社死滤镜）、`vignette`（压迫暗角）、`impact_red`（红闪警报），并支持直接填自定义特效文件名叠层。
+- **道具图层（`shots.props`）**：支持 `z_order`（`front`/`back`）、角色部位锚点（`head`/`eyes`/`hand`/`side_left`/`side_right`/`foreground`/`center`）、入场动画（`pop`/`drop`/`slide_*`）与定时显隐（`start_sec`/`end_sec`）；查找顺序为「项目上传道具 → 本机共享库 `ASSET_LIBRARY_DIR/props/` → 内置程序化道具（墨镜/红章档案/平板/薯片/问号牌/麦克风/卡尔顿）」。
+- **接口与本机共享库**：新增 `PUT /projects/{id}/props/{key}`、`GET /projects/{id}/props`、`PUT /projects/{id}/fx/{key}`、`GET /library/assets`；Docker Compose 将 `./data` 挂载至 `drama-api:/data`，用户直接向本机 `data/library/props/` 或 `data/library/fx/` 放入透明 PNG 即可全项目生效。

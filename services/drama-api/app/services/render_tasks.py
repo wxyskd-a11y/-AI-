@@ -31,7 +31,7 @@ from app.models.tables import (
 )
 from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
 from app.providers.video.base import MAX_CLIP_BYTES
-from app.services.compositor import PuppetCue, PuppetLayerSpec, PuppetShotSpec
+from app.services.compositor import PropLayerSpec, PuppetCue, PuppetLayerSpec, PuppetShotSpec
 from app.services.final_review import enqueue as enqueue_final_review
 from app.services.media_coordination import ACTIVE, EpisodeBusy, require_no_video, worker_lock
 from app.services.render_media import (
@@ -67,7 +67,9 @@ class RenderInput:
     sfx_urls: dict[str, str] = ()  # type: ignore[assignment]
 
 
-def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
+def _read_timeline(
+    connection: Connection, episode_id: UUID, *, library_dir: str = "/data/library"
+) -> RenderInput:
     episode = connection.execute(
         select(
             episodes.c.episode_no,
@@ -182,6 +184,22 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
         else []
     )
     by_url = {item.url: item.meta_json for item in metadata}
+    prop_urls: dict[str, str] = {}
+    fx_urls: dict[str, str] = {}
+    custom_rows = connection.execute(
+        select(assets.c.kind, assets.c.url, assets.c.meta_json)
+        .where(
+            assets.c.project_id == episode.project_id,
+            assets.c.kind.in_(("project_prop", "project_fx")),
+        )
+        .order_by(assets.c.updated_at, assets.c.id)
+    ).all()
+    for item in custom_rows:
+        meta = item.meta_json or {}
+        if item.kind == "project_prop" and meta.get("prop_key"):
+            prop_urls[str(meta["prop_key"])] = item.url
+        elif item.kind == "project_fx" and meta.get("fx_key"):
+            fx_urls[str(meta["fx_key"])] = item.url
     timeline: list[RenderShot] = []
     for row in rows:
         number = row["shot_no"]
@@ -273,14 +291,38 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                         part_motion=motion,
                         anchor=raw_layer.get("anchor") or "auto",
                         steady=raw_layer.get("steady") is True,
+                        fx=tuple(
+                            str(f).strip() for f in (raw_layer.get("fx") or []) if str(f).strip()
+                        ),
                     )
                 )
+            prop_specs = tuple(
+                PropLayerSpec(
+                    key=str(p.get("key") or "").strip(),
+                    target=(str(p["target"]).strip() if p.get("target") else None),
+                    slot=str(p.get("slot") or "hand"),
+                    offset_x=float(p.get("offset_x") or 0.0),
+                    offset_y=float(p.get("offset_y") or 0.0),
+                    scale=float(p.get("scale") or 0.28),
+                    rotation=float(p.get("rotation") or 0.0),
+                    enter=str(p.get("enter") or "pop"),
+                    start_sec=float(p.get("start_sec") or 0.0),
+                    end_sec=(float(p["end_sec"]) if p.get("end_sec") is not None else None),
+                    z_order=str(p.get("z_order") or "front"),
+                )
+                for p in (row.get("props_json") or [])
+                if isinstance(p, dict) and str(p.get("key") or "").strip()
+            )
             puppet_spec = PuppetShotSpec(
                 background_url=bg_url,
                 layers=tuple(layer_specs),
                 cues=tuple(puppet_cues),
                 transition_in=row.get("transition_in") or "cut",
                 overlay=row.get("overlay") or "none",
+                props=prop_specs,
+                prop_urls=prop_urls,
+                fx_urls=fx_urls,
+                library_dir=library_dir,
             )
 
         timeline.append(
@@ -397,11 +439,13 @@ class RenderWorker:
         renderer: Callable[..., RenderedFiles] = render_files,
         *,
         final_review_enabled: bool = False,
+        library_dir: str = "/data/library",
     ):
         self.engine = engine
         self.storage = storage
         self.renderer = renderer
         self.final_review_enabled = final_review_enabled
+        self.library_dir = library_dir
 
     def _read_asset(self, url: str) -> bytes:
         try:
@@ -427,7 +471,7 @@ class RenderWorker:
         self, task_id: UUID, episode_id: UUID, editing: bool = False
     ) -> tuple[RenderInput, RenderResult]:
         with self.engine.connect() as connection:
-            source = _read_timeline(connection, episode_id)
+            source = _read_timeline(connection, episode_id, library_dir=self.library_dir)
         prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
         with TemporaryDirectory(prefix="drama-render-") as workdir:
             needs_m8 = (

@@ -177,6 +177,7 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
                 "transition_in": shot.transition_in,
                 "overlay": shot.overlay or "none",
                 "sfx_json": list(shot.sfx),
+                "props_json": [prop.model_dump(mode="json") for prop in shot.props],
                 "created_at": stamp,
                 "updated_at": stamp,
             }

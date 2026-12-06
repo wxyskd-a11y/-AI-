@@ -13,6 +13,7 @@ from app.models.script import (
     CharacterLayer,
     Expression,
     OverlayKind,
+    PropLayer,
     ShotType,
     Transition,
 )
@@ -94,8 +95,49 @@ class ShotPuppetPatchRequest(BaseModel):
     background: str | None = Field(default=None, max_length=40)
     layers: list[CharacterLayer] | None = Field(default=None, max_length=6)
     transition_in: Transition | None = None
-    overlay: OverlayKind | None = None
+    overlay: OverlayKind | None = Field(default=None, max_length=40)
     sfx: list[str] | None = Field(default=None, max_length=4)
+    props: list[PropLayer] | None = Field(default=None, max_length=8)
+
+
+class PropUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image_base64: str = Field(min_length=1)
+    content_type: AllowedImageMime | None = None
+    auto_cutout: bool = False
+    outline_px: int = Field(default=0, ge=0, le=24)
+    trim_transparent: bool = True
+
+
+class PropItem(BaseModel):
+    project_id: UUID
+    key: str
+    url: str
+    width: int
+    height: int
+
+
+class PropListResponse(BaseModel):
+    project_id: UUID
+    props: list[PropItem]
+
+
+class FxItem(BaseModel):
+    project_id: UUID
+    key: str
+    url: str
+    width: int
+    height: int
+
+
+class LibraryAssetsResponse(BaseModel):
+    library_dir: str
+    builtin_char_fx: list[str]
+    builtin_overlays: list[str]
+    builtin_props: list[str]
+    local_props: list[str]
+    local_fx: list[str]
 
 
 class StyleRefUploadRequest(BaseModel):

@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     rembg_bin: str | None = None
     rembg_model: str = Field(default="isnet-anime", min_length=1)
     rembg_timeout_sec: int = Field(default=120, ge=5, le=600)
+    asset_library_dir: str = Field(default="/data/library", min_length=1)
     budget_limit_usd: Decimal = Field(default=Decimal("10.00"), ge=0, allow_inf_nan=False)
     usd_cny_rate: Decimal = Field(default=Decimal("7.2"), gt=0, allow_inf_nan=False)
 

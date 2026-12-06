@@ -177,7 +177,12 @@ def create_app() -> FastAPI:
                     SpriteWorker(
                         engine, image_provider, storage, app.state.call_logger, app.state.cutout
                     ),
-                    RenderWorker(engine, storage, final_review_enabled=reviewer is not None),
+                    RenderWorker(
+                        engine,
+                        storage,
+                        final_review_enabled=reviewer is not None,
+                        library_dir=settings.asset_library_dir,
+                    ),
                     VideoWorker(engine, storage, video_provider, app.state.call_logger),
                 ):
                     tasks.append(asyncio.create_task(run_worker(worker, stop)))

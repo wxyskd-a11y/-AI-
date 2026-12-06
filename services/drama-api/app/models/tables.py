@@ -157,6 +157,7 @@ shots = Table(
     Column("transition_in", Text, nullable=False, server_default="cut"),
     Column("overlay", Text, nullable=False, server_default="none"),
     Column("sfx_json", JsonType, nullable=False, server_default=text("'[]'")),
+    Column("props_json", JsonType, nullable=False, server_default=text("'[]'")),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
     Index("ix_shots_episode_status", "episode_id", "status"),

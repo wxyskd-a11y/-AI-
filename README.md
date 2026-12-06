@@ -471,6 +471,11 @@ Python 依赖由 `uv.lock` 锁定；镜像使用从锁文件导出的 `requireme
 更新依赖后应同步运行 `uv lock` 与
 `uv export --frozen --extra dev --no-emit-project --no-hashes --output-file requirements.txt`。
 
+### M9：立绘道具图层、漫画氛围特效与本机可扩展素材库
+- **角色漫画特效（`layers[].fx`）**：内置 `anger`（青筋）/ `sweat`（冷汗）/ `shock`（惊叹闪电）/ `sparkle`（闪光）/ `gloom`（社死黑线+暗化）/ `question`（问号）/ `heart`（爱心），也可填自定义透明 PNG 特效名。
+- **全屏氛围/吐槽特效（`overlay`）**：支持 `none` / `halftone` / `speed_lines`（动态辐射集中线）/ `spotlight`（聚光灯）/ `grayscale`（黑白社死）/ `vignette`（压迫暗角）/ `impact_red`（红闪警报）及自定义全屏透明特效图。
+- **可复用透明道具层（`props`）**：支持 `墨镜 / 红章档案 / 平板 / 薯片 / 问号牌 / 麦克风 / 卡尔顿` 等内置道具、通过 `PUT /projects/{id}/props/{key}` 上传、或直接将透明 PNG/WEBP 放入本机 `data/library/props/`（特效放入 `data/library/fx/`）即可跨剧集自动生效（`GET /library/assets` 查看清单）。
+
 ## 目录
 
 ```text
@@ -644,6 +649,11 @@ uv run ruff format --check .
 Python 依赖由 `uv.lock` 锁定；镜像使用从锁文件导出的 `requirements.txt`，
 更新依赖后应同步运行 `uv lock` 与
 `uv export --frozen --extra dev --no-emit-project --no-hashes --output-file requirements.txt`。
+
+### M9：立绘道具图层、漫画氛围特效与本机可扩展素材库
+- **角色漫画特效（`layers[].fx`）**：内置 `anger`（青筋）/ `sweat`（冷汗）/ `shock`（惊叹闪电）/ `sparkle`（闪光）/ `gloom`（社死黑线+暗化）/ `question`（问号）/ `heart`（爱心），也可填自定义透明 PNG 特效名。
+- **全屏氛围/吐槽特效（`overlay`）**：支持 `none` / `halftone` / `speed_lines`（动态辐射集中线）/ `spotlight`（聚光灯）/ `grayscale`（黑白社死）/ `vignette`（压迫暗角）/ `impact_red`（红闪警报）及自定义全屏透明特效图。
+- **可复用透明道具层（`props`）**：支持 `墨镜 / 红章档案 / 平板 / 薯片 / 问号牌 / 麦克风 / 卡尔顿` 等内置道具、通过 `PUT /projects/{id}/props/{key}` 上传、或直接将透明 PNG/WEBP 放入本机 `data/library/props/`（特效放入 `data/library/fx/`）即可跨剧集自动生效（`GET /library/assets` 查看清单）。
 
 ## 目录
 

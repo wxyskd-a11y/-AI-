@@ -262,7 +262,143 @@ _TRANSITION_ALIASES = {
     "闪白": "flash",
     "white": "flash",
 }
-OverlayKind = Literal["none", "halftone"]
+OverlayKind = str
+BUILTIN_OVERLAY_KINDS = (
+    "none",
+    "halftone",
+    "speed_lines",
+    "spotlight",
+    "grayscale",
+    "vignette",
+    "impact_red",
+)
+_OVERLAY_ALIASES = {
+    "网点": "halftone",
+    "半调": "halftone",
+    "无": "none",
+    "集中线": "speed_lines",
+    "速度线": "speed_lines",
+    "吐槽线": "speed_lines",
+    "聚光灯": "spotlight",
+    "追光": "spotlight",
+    "黑白": "grayscale",
+    "失色": "grayscale",
+    "社死": "grayscale",
+    "暗角": "vignette",
+    "压迫": "vignette",
+    "红闪": "impact_red",
+    "警报": "impact_red",
+}
+_CHAR_FX_ALIASES = {
+    "生气": "anger",
+    "青筋": "anger",
+    "暴怒": "anger",
+    "冷汗": "sweat",
+    "流汗": "sweat",
+    "汗": "sweat",
+    "震惊": "shock",
+    "惊叹": "shock",
+    "闪电": "shock",
+    "闪光": "sparkle",
+    "星星": "sparkle",
+    "亮闪闪": "sparkle",
+    "社死": "gloom",
+    "黑线": "gloom",
+    "阴沉": "gloom",
+    "问号": "question",
+    "疑惑": "question",
+    "爱心": "heart",
+    "心动": "heart",
+}
+PropSlot = Literal["head", "eyes", "hand", "side_left", "side_right", "foreground", "center"]
+PropEnter = Literal["none", "pop", "drop", "slide_left", "slide_right", "slide_up"]
+_PROP_SLOT_ALIASES = {
+    "头顶": "head",
+    "头上": "head",
+    "眼睛": "eyes",
+    "脸": "eyes",
+    "手": "hand",
+    "手持": "hand",
+    "左": "side_left",
+    "左侧": "side_left",
+    "右": "side_right",
+    "右侧": "side_right",
+    "前景": "foreground",
+    "居中": "center",
+    "中间": "center",
+}
+_PROP_ENTER_ALIASES = {
+    "无": "none",
+    "弹出": "pop",
+    "掉落": "drop",
+    "落下": "drop",
+    "左滑": "slide_left",
+    "右滑": "slide_right",
+    "升起": "slide_up",
+}
+
+
+class PropLayer(BaseModel):
+    """One transparent prop sticker placed on a puppet shot or anchored to a character."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    key: str = Field(min_length=1, max_length=40)
+    target: str | None = Field(default=None, max_length=20)
+    slot: PropSlot = "hand"
+    offset_x: float = Field(default=0.0, ge=-0.5, le=0.5)
+    offset_y: float = Field(default=0.0, ge=-0.5, le=0.5)
+    scale: float = Field(default=0.28, ge=0.05, le=1.5)
+    rotation: float = Field(default=0.0, ge=-180.0, le=180.0)
+    enter: PropEnter = "pop"
+    start_sec: float = Field(default=0.0, ge=0.0)
+    end_sec: float | None = Field(default=None, ge=0.0)
+    z_order: Literal["front", "back"] = "front"
+
+    @field_validator("key", mode="before")
+    @classmethod
+    def _clean_key(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def _clean_target(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            text = value.strip()
+            if not text or text.lower() in ("screen", "屏幕", "全局"):
+                return None
+            return text
+        return value
+
+    @field_validator("slot", mode="before")
+    @classmethod
+    def _norm_slot(cls, value: Any) -> Any:
+        return _norm_or(
+            value,
+            _PROP_SLOT_ALIASES,
+            ("head", "eyes", "hand", "side_left", "side_right", "foreground", "center"),
+            "hand",
+        )
+
+    @field_validator("enter", mode="before")
+    @classmethod
+    def _norm_prop_enter(cls, value: Any) -> Any:
+        return _norm_or(
+            value,
+            _PROP_ENTER_ALIASES,
+            ("none", "pop", "drop", "slide_left", "slide_right", "slide_up"),
+            "pop",
+        )
+
+    @field_validator("z_order", mode="before")
+    @classmethod
+    def _norm_z(cls, value: Any) -> Any:
+        return _norm_or(
+            value,
+            {"前": "front", "前景": "front", "后": "back", "背景": "back"},
+            ("front", "back"),
+            "front",
+        )
 
 
 class CharacterLayer(BaseModel):
@@ -279,8 +415,31 @@ class CharacterLayer(BaseModel):
     flip: bool = False
     anchor: LayerAnchor = "auto"
     steady: bool = Field(default=False, strict=True)
+    fx: list[str] = Field(default_factory=list, max_length=3)
     use_rig: bool = Field(default=False, strict=True)
     part_motion: dict[PartName, PartMotion] = Field(default_factory=dict, max_length=8)
+
+    @field_validator("fx", mode="before")
+    @classmethod
+    def _norm_fx(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        raw_items = (
+            [part.strip() for part in value.replace("，", ",").split(",")]
+            if isinstance(value, str)
+            else list(value)
+            if isinstance(value, list)
+            else []
+        )
+        cleaned: list[str] = []
+        for item in raw_items:
+            text = str(item).strip()
+            if not text:
+                continue
+            mapped = _CHAR_FX_ALIASES.get(text, _CHAR_FX_ALIASES.get(text.lower(), text))
+            if mapped not in cleaned:
+                cleaned.append(mapped)
+        return cleaned[:3]
 
     @model_validator(mode="after")
     def validate_part_motion(self) -> CharacterLayer:
@@ -515,8 +674,9 @@ class Shot(BaseModel):
     background: str | None = Field(default=None, max_length=40)
     layers: list[CharacterLayer] = Field(default_factory=list, max_length=6)
     transition_in: Transition = "cut"
-    overlay: OverlayKind | None = None
+    overlay: str | None = Field(default=None, max_length=40)
     sfx: list[str] = Field(default_factory=list, max_length=4)
+    props: list[PropLayer] = Field(default_factory=list, max_length=8)
 
     @field_validator("sfx", mode="before")
     @classmethod
@@ -558,8 +718,21 @@ class Shot(BaseModel):
     def _norm_overlay(cls, value: Any) -> Any:
         if value in (None, ""):
             return None
-        aliases = {"网点": "halftone", "半调": "halftone", "无": "none"}
-        return _norm_or(value, aliases, ("none", "halftone"), None)
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return None
+            low = raw.lower().replace("-", "_").replace(" ", "_")
+            if low in BUILTIN_OVERLAY_KINDS:
+                return low
+            if raw in _OVERLAY_ALIASES:
+                return _OVERLAY_ALIASES[raw]
+            if low in _OVERLAY_ALIASES:
+                return _OVERLAY_ALIASES[low]
+            # Allow user-defined library FX stems (safe single-segment names only).
+            if "/" not in raw and "\\" not in raw and ".." not in raw:
+                return raw[:40]
+        return None
 
     @field_validator("shot_size", mode="before")
     @classmethod

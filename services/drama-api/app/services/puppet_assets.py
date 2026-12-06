@@ -16,8 +16,10 @@ from app.models.puppet import (
     BackgroundItem,
     BgmUploadResponse,
     CharacterStyleResponse,
+    FxItem,
     ProjectSettingsPatchRequest,
     ProjectSettingsResponse,
+    PropItem,
     SfxUploadResponse,
     ShotPuppetPatchRequest,
     SpriteItem,
@@ -26,7 +28,7 @@ from app.models.puppet import (
     StyleRefUploadResponse,
 )
 from app.models.rig import MAX_RIG_BYTES, RigPartAsset, RigRead, RigUpload
-from app.models.script import Expression
+from app.models.script import _OVERLAY_ALIASES, BUILTIN_OVERLAY_KINDS, Expression
 from app.models.tables import (
     assets,
     character_rigs,
@@ -543,9 +545,22 @@ def update_shot_puppet_layout(
         if payload.transition_in is not None:
             values["transition_in"] = payload.transition_in
         if payload.overlay is not None:
-            values["overlay"] = payload.overlay
+            raw_ov = payload.overlay.strip()
+            low_ov = raw_ov.lower().replace("-", "_").replace(" ", "_")
+            if low_ov in BUILTIN_OVERLAY_KINDS:
+                values["overlay"] = low_ov
+            elif raw_ov in _OVERLAY_ALIASES:
+                values["overlay"] = _OVERLAY_ALIASES[raw_ov]
+            elif low_ov in _OVERLAY_ALIASES:
+                values["overlay"] = _OVERLAY_ALIASES[low_ov]
+            elif raw_ov and "/" not in raw_ov and "\\" not in raw_ov and ".." not in raw_ov:
+                values["overlay"] = raw_ov[:40]
+            else:
+                values["overlay"] = "none"
         if payload.sfx is not None:
             values["sfx_json"] = [item.strip().lower() for item in payload.sfx if item.strip()]
+        if payload.props is not None:
+            values["props_json"] = [prop.model_dump(mode="json") for prop in payload.props]
         updated = (
             connection.execute(
                 update(shots).where(shots.c.id == shot["id"]).values(**values).returning(shots)
@@ -793,3 +808,163 @@ def patch_project_settings(
         style_ref_url=row.get("style_ref_url"),
         bgm_url=row.get("bgm_url"),
     )
+
+
+def _upload_named_rgba_asset(
+    engine: Engine,
+    storage: ObjectStorage,
+    project_id: UUID,
+    key: str,
+    *,
+    kind: str,
+    key_field: str,
+    folder: str,
+    image_base64: str,
+    declared_content_type: str | None = None,
+    auto_cutout: bool = False,
+    outline_px: int = 0,
+    trim_transparent: bool = True,
+    cutout=None,
+) -> tuple[str, str, int, int]:
+    clean_key = key.strip()
+    if (
+        not clean_key
+        or len(clean_key) > 40
+        or "/" in clean_key
+        or "\\" in clean_key
+        or ".." in clean_key
+    ):
+        raise ValueError("素材 key 必须在 1~40 字符之间且不得包含路径符号")
+    with engine.connect() as connection:
+        exists = connection.execute(
+            select(projects.c.id).where(projects.c.id == project_id)
+        ).scalar_one_or_none()
+    if exists is None:
+        raise NotFound(f"项目不存在：{project_id}")
+
+    data, content_type, width, height, ext = _decode_upload(image_base64, declared_content_type)
+    if auto_cutout:
+        if cutout is None:
+            raise CutoutError("REMBG_UNAVAILABLE", "当前服务未启用自动抠图")
+        data = cutout.remove_background(data)
+    if auto_cutout or trim_transparent or outline_px > 0:
+        data = add_sticker_outline(
+            data,
+            outline_px=outline_px,
+            trim=trim_transparent or auto_cutout or outline_px > 0,
+        )
+        content_type, width, height = parse_image_info(data)
+        ext = ext_for_content_type(content_type)
+
+    digest = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()[:16]
+    obj_key = f"projects/{project_id}/{folder}/{digest}.{ext}"
+    stored_url = storage.put(obj_key, data, content_type)
+    stamp = utcnow()
+    with engine.begin() as connection:
+        connection.execute(
+            assets.insert().values(
+                id=uuid4(),
+                project_id=project_id,
+                kind=kind,
+                url=stored_url,
+                meta_json={
+                    key_field: clean_key,
+                    "content_type": content_type,
+                    "width": width,
+                    "height": height,
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                },
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+    return clean_key, stored_url, width, height
+
+
+def upload_project_prop(
+    engine: Engine,
+    storage: ObjectStorage,
+    project_id: UUID,
+    key: str,
+    *,
+    image_base64: str,
+    declared_content_type: str | None = None,
+    auto_cutout: bool = False,
+    outline_px: int = 0,
+    trim_transparent: bool = True,
+    cutout=None,
+) -> PropItem:
+    clean_key, url, width, height = _upload_named_rgba_asset(
+        engine,
+        storage,
+        project_id,
+        key,
+        kind="project_prop",
+        key_field="prop_key",
+        folder="props",
+        image_base64=image_base64,
+        declared_content_type=declared_content_type,
+        auto_cutout=auto_cutout,
+        outline_px=outline_px,
+        trim_transparent=trim_transparent,
+        cutout=cutout,
+    )
+    return PropItem(project_id=project_id, key=clean_key, url=url, width=width, height=height)
+
+
+def list_project_props(engine: Engine, project_id: UUID) -> list[PropItem]:
+    with engine.connect() as connection:
+        exists = connection.execute(
+            select(projects.c.id).where(projects.c.id == project_id)
+        ).scalar_one_or_none()
+        if exists is None:
+            raise NotFound(f"项目不存在：{project_id}")
+        rows = connection.execute(
+            select(assets.c.url, assets.c.meta_json)
+            .where(assets.c.project_id == project_id, assets.c.kind == "project_prop")
+            .order_by(assets.c.updated_at, assets.c.id)
+        ).all()
+    latest: dict[str, PropItem] = {}
+    for row in rows:
+        meta = row.meta_json or {}
+        pkey = str(meta.get("prop_key") or "").strip()
+        if pkey:
+            latest[pkey] = PropItem(
+                project_id=project_id,
+                key=pkey,
+                url=row.url,
+                width=int(meta.get("width") or 0),
+                height=int(meta.get("height") or 0),
+            )
+    return [latest[k] for k in sorted(latest)]
+
+
+def upload_project_fx(
+    engine: Engine,
+    storage: ObjectStorage,
+    project_id: UUID,
+    key: str,
+    *,
+    image_base64: str,
+    declared_content_type: str | None = None,
+    auto_cutout: bool = False,
+    outline_px: int = 0,
+    trim_transparent: bool = False,
+    cutout=None,
+) -> FxItem:
+    clean_key, url, width, height = _upload_named_rgba_asset(
+        engine,
+        storage,
+        project_id,
+        key,
+        kind="project_fx",
+        key_field="fx_key",
+        folder="fx",
+        image_base64=image_base64,
+        declared_content_type=declared_content_type,
+        auto_cutout=auto_cutout,
+        outline_px=outline_px,
+        trim_transparent=trim_transparent,
+        cutout=cutout,
+    )
+    return FxItem(project_id=project_id, key=clean_key, url=url, width=width, height=height)

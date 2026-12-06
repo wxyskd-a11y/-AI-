@@ -189,6 +189,7 @@ def read_episode_shots(episode_id: UUID, request: Request) -> EpisodeShotsRespon
             transition_in=row.get("transition_in") or "cut",
             overlay=row.get("overlay") or "none",
             sfx=row.get("sfx_json") or [],
+            props=row.get("props_json") or [],
             image_url=row["image_url"],
             video_url=row["video_url"],
             audio_url=row["audio_url"],

@@ -15,8 +15,13 @@ from app.models.puppet import (
     BgmUploadResponse,
     CharacterStyleRequest,
     CharacterStyleResponse,
+    FxItem,
+    LibraryAssetsResponse,
     ProjectSettingsPatchRequest,
     ProjectSettingsResponse,
+    PropItem,
+    PropListResponse,
+    PropUploadRequest,
     SfxUploadRequest,
     SfxUploadResponse,
     ShotPuppetPatchRequest,
@@ -32,7 +37,7 @@ from app.models.puppet import (
 from app.models.rig import RigRead, RigUpload
 from app.models.script import Expression, ShotRead
 from app.providers.storage.base import StorageError
-from app.services import puppet_assets, sprite_tasks
+from app.services import fx_library, puppet_assets, sprite_tasks
 from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
 from app.services.sprite_cutout import CutoutError
@@ -226,6 +231,7 @@ def patch_shot_puppet(
         transition_in=row.get("transition_in") or "cut",
         overlay=row.get("overlay") or "none",
         sfx=row.get("sfx_json") or [],
+        props=row.get("props_json") or [],
         image_url=row["image_url"],
         video_url=row["video_url"],
         audio_url=row["audio_url"],
@@ -346,3 +352,88 @@ def get_sprite_task(task_id: UUID, request: Request) -> SpriteTaskResponse:
         return sprite_tasks.get_sprite_task(request.app.state.engine, task_id)
     except NotFound as exc:
         raise _http_error(exc) from exc
+
+
+@router.put(
+    "/projects/{project_id}/props/{key}",
+    response_model=PropItem,
+    summary="上传透明底道具贴图（如墨镜、红章档案、平板、卡尔顿玩偶，供镜头 props 复用）",
+    responses=_ERRORS,
+)
+def upload_project_prop(
+    project_id: UUID, key: str, payload: PropUploadRequest, request: Request
+) -> PropItem:
+    try:
+        return puppet_assets.upload_project_prop(
+            request.app.state.engine,
+            request.app.state.storage,
+            project_id,
+            key,
+            image_base64=payload.image_base64,
+            declared_content_type=payload.content_type,
+            auto_cutout=payload.auto_cutout,
+            outline_px=payload.outline_px,
+            trim_transparent=payload.trim_transparent,
+            cutout=getattr(request.app.state, "cutout", None),
+        )
+    except (NotFound, ValueError, StorageError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/projects/{project_id}/props",
+    response_model=PropListResponse,
+    summary="查看项目已上传的道具贴图清单",
+    responses={404: {"model": ErrorResponse}},
+)
+def list_project_props(project_id: UUID, request: Request) -> PropListResponse:
+    try:
+        items = puppet_assets.list_project_props(request.app.state.engine, project_id)
+    except NotFound as exc:
+        raise _http_error(exc) from exc
+    return PropListResponse(project_id=project_id, props=items)
+
+
+@router.put(
+    "/projects/{project_id}/fx/{key}",
+    response_model=FxItem,
+    summary="上传项目自定义透明特效图（可用于镜头 overlay 或角色 layers[].fx）",
+    responses=_ERRORS,
+)
+def upload_project_fx(
+    project_id: UUID, key: str, payload: PropUploadRequest, request: Request
+) -> FxItem:
+    try:
+        return puppet_assets.upload_project_fx(
+            request.app.state.engine,
+            request.app.state.storage,
+            project_id,
+            key,
+            image_base64=payload.image_base64,
+            declared_content_type=payload.content_type,
+            auto_cutout=payload.auto_cutout,
+            outline_px=payload.outline_px,
+            trim_transparent=payload.trim_transparent,
+            cutout=getattr(request.app.state, "cutout", None),
+        )
+    except (NotFound, ValueError, StorageError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/library/assets",
+    response_model=LibraryAssetsResponse,
+    summary="查看内置漫画特效/道具以及本机素材库目录（props/ 与 fx/）中的自定义透明素材",
+)
+def list_library_assets(request: Request) -> LibraryAssetsResponse:
+    settings = getattr(request.app.state, "settings", None)
+    library_dir = getattr(settings, "asset_library_dir", "/data/library")
+    local = fx_library.list_local_library(library_dir)
+    return LibraryAssetsResponse(
+        library_dir=str(library_dir),
+        builtin_char_fx=list(fx_library.BUILTIN_CHAR_FX),
+        builtin_overlays=list(fx_library.BUILTIN_OVERLAYS),
+        builtin_props=list(fx_library.BUILTIN_PROPS),
+        local_props=local["props"],
+        local_fx=local["fx"],
+    )
