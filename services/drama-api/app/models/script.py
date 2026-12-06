@@ -455,7 +455,7 @@ class Scene(BaseModel):
     location: str = Field(min_length=1, max_length=40)
     time_of_day: TimeOfDay = "日"
     summary: str = Field(min_length=8, max_length=200)
-    beats: list[Beat] = Field(min_length=1, max_length=24)
+    beats: list[Beat] = Field(min_length=1, max_length=32)
 
     @field_validator("time_of_day", mode="before")
     @classmethod
@@ -472,7 +472,7 @@ class EpisodeScript(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     episode_no: int = Field(ge=1)
-    scenes: list[Scene] = Field(min_length=1, max_length=10)
+    scenes: list[Scene] = Field(min_length=1, max_length=12)
 
 
 # --------------------------------------------------------------------------- #

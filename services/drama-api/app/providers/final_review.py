@@ -42,7 +42,7 @@ class GeminiFinalReviewer:
         self.api_key = api_key
         self.model = model
         self.record = record
-        self.client = client or httpx.Client(timeout=120)
+        self.client = client or httpx.Client(timeout=240)
 
     def close(self) -> None:
         self.client.close()
@@ -57,7 +57,7 @@ class GeminiFinalReviewer:
                 {
                     "role": "user",
                     "parts": [
-                        {"text": f"{PROMPT}\n总时长 {duration:.3f} 秒。\n字幕：\n{srt[:12000]}"},
+                        {"text": f"{PROMPT}\n总时长 {duration:.3f} 秒。\n字幕：\n{srt[:20000]}"},
                         {
                             "inlineData": {
                                 "mimeType": "video/mp4",
@@ -70,7 +70,7 @@ class GeminiFinalReviewer:
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": FinalReport.model_json_schema(),
-                "maxOutputTokens": 3000,
+                "maxOutputTokens": 4096,
             },
         }
         for attempt in range(1, 4):

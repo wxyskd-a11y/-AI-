@@ -20,7 +20,7 @@ from app.models.script import (
     UsageModel,
 )
 from app.models.tables import characters, episodes, projects, utcnow
-from app.project_config import prompt_settings
+from app.project_config import prompt_settings, scene_count_range
 from app.providers.llm.base import LLMError, LLMProvider
 from app.rules import (
     BusinessRuleError,
@@ -288,6 +288,8 @@ def generate_episode_script(
         recap = f"第 {previous['episode_no']} 集《{previous['title']}》：{previous['summary']}"
 
     template = "episode_skit" if project.get("script_format") == "skit" else "episode"
+    target_duration = int(project["target_duration_sec"])
+    scene_min, scene_max = scene_count_range(target_duration)
     prompt = prompts.render(
         template,
         DRAMA_TITLE=project["title"],
@@ -299,22 +301,23 @@ def generate_episode_script(
         END_HOOK=episode["end_hook"] or "",
         PREV_RECAP=recap or "（这是第一集，没有上一集）",
         CHARACTERS=prompts.characters_block(cast),
-        SCENE_MIN=SCENE_MIN,
-        SCENE_MAX=SCENE_MAX,
+        SCENE_MIN=scene_min,
+        SCENE_MAX=scene_max,
         EPISODE_SCHEMA=build_schema_hint(EpisodeScript),
-        **prompt_settings(project["aspect_ratio"], project["target_duration_sec"]),
+        **prompt_settings(project["aspect_ratio"], target_duration),
     )
 
     system_text = prompts.system_prompt()
     if project.get("content_mode") == "fan":
         system_text = f"{system_text}\n\n{ARKNIGHTS_FAN_GUIDANCE}"
 
+    episode_max_tokens = max(8000, min(24000, target_duration * 75))
     result = provider.chat_json(
         prompt,
         EpisodeScript,
         system=system_text,
         temperature=0.8,
-        max_tokens=8000,
+        max_tokens=episode_max_tokens,
         purpose="episode",
         meta={"episode_id": str(episode_id)},
         validator=validate_script,

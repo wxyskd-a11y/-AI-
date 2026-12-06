@@ -22,6 +22,17 @@ def shot_count_range(target_duration_sec: int) -> tuple[int, int]:
     return minimum, max(minimum, target_duration_sec // 4)
 
 
+def scene_count_range(target_duration_sec: int) -> tuple[int, int]:
+    """Scale recommended scene count with episode duration (default 180s -> 4-7 scenes)."""
+    if target_duration_sec <= 0:
+        raise ValueError("target_duration_sec 必须大于 0")
+    if target_duration_sec <= 90:
+        return 2, 4
+    if target_duration_sec <= 150:
+        return 3, 5
+    return 4, 7
+
+
 def prompt_settings(
     aspect_ratio: AspectRatio = "16:9", target_duration_sec: int = DEFAULT_DURATION_SEC
 ) -> dict[str, str | int]:

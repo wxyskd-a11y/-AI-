@@ -330,6 +330,13 @@ def test_hybrid_mode_m3_skips_puppet_shots_and_generates_key_full_image_shots(en
 
 
 def test_arknights_fan_guidance_and_workflow_graph():
+    from app.project_config import DEFAULT_DURATION_SEC, scene_count_range, shot_count_range
+
+    assert DEFAULT_DURATION_SEC == 180
+    assert shot_count_range(180) == (30, 45)
+    assert scene_count_range(180) == (4, 7)
+    assert scene_count_range(60) == (2, 4)
+
     assert "明日方舟" in script_service._with_fan_guidance("fan", None)
     assert script_service._with_fan_guidance("original", None) == "（无）"
 
@@ -337,6 +344,8 @@ def test_arknights_fan_guidance_and_workflow_graph():
         Path(__file__).resolve().parents[3] / "workflows" / "arknights-fan-episode.json"
     )
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    validator_node = next(n for n in workflow["nodes"] if n["name"] == "校验与默认配置")
+    assert "target_duration_sec ?? 180" in validator_node["parameters"]["jsCode"]
     node_names = {node["name"] for node in workflow["nodes"]}
     for src, outputs in workflow["connections"].items():
         assert src in node_names

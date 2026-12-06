@@ -107,7 +107,7 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
         StoryboardOut,
         system=prompts.system_prompt(),
         temperature=0.6,
-        max_tokens=max(12000, shot_max * 500),
+        max_tokens=max(12000, shot_max * 650),
         purpose="storyboard",
         meta={"episode_id": str(episode_id)},
         validator=lambda out: validate_storyboard_shape(out, duration),

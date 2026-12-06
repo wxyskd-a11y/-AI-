@@ -33,7 +33,7 @@ from app.providers.llm.base import (
 from app.providers.llm.pricing import DEFAULT_MODEL, estimate_cost_cny, normalize_model
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
-DEFAULT_TIMEOUT = 180.0
+DEFAULT_TIMEOUT = 240.0
 
 #: HTTP statuses where retrying the same request cannot help.
 NON_RETRYABLE_STATUS = frozenset({400, 401, 402, 403, 404, 422})
