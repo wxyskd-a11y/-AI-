@@ -7,6 +7,8 @@ validated object, then write the result inside one transaction.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
@@ -33,13 +35,24 @@ from app.services.schema_hint import build_schema_hint
 
 CHARACTER_MIN = 3
 CHARACTER_MAX = 6
-SCENE_MIN = 3
-SCENE_MAX = 5
+SCENE_MIN = 4
+SCENE_MAX = 7
+
+#: Fragments wrapped in 「」 inside style_notes must appear verbatim in dialogue.
+_QUOTED = re.compile(r"「([^」]{2,40})」")
+
 ARKNIGHTS_FAN_GUIDANCE = (
     "【明日方舟二创约束】本剧为《明日方舟》非官方同人二创，立足罗德岛/泰拉世界观。"
-    "角色名必须直接使用 PRTS 官方中文干员代号（如阿米娅、能天使、德克萨斯、凯尔希、拉普兰德等），"
+    "角色名必须直接使用 PRTS 官方中文干员代号（如阿米娅、能天使、德克萨斯、凯尔希、"
+    "拉普兰德、莫菲丝、爱丽丝、煌等），"
     "严格贴合原著人设、口癖与彼此称呼，避免 OOC；剧情必须原创构思，禁止套用旧模板或照搬主线原台词；"
     "场景地点尽量复用 1～3 个稳定名称，便于匹配 PRTS AVG 剧情背景。"
+    "【口吻要求】每个角色要有固定的说话法：句长、自称、对搭档的称呼、口头禅都要能区分，遮住说话人也认得出是谁；"
+    "对白要像活人——允许答非所问、说反话、话说到一半改口，不要把动机或心理活动直接说出口。"
+    "【包袱要求】笑点必须长在人物性格上：天然呆按自己那套自洽但跑偏的逻辑认真推理，吐槽役一句到位不啰嗦；"
+    "网络热词一集最多两个，且只给特定角色说；不要用玩家视角吐槽（“这游戏真难”“策划出来”），一秒出戏。"
+    "【禁止】不要编造新的源石/矿石病设定，不要改变角色既定立场与命运走向；"
+    "禁用「嘴角勾起一抹弧度」「眼中闪过一丝复杂」「空气仿佛凝固」「心中五味杂陈」这类套话，出现即重写。"
 )
 
 
@@ -50,6 +63,52 @@ def _with_fan_guidance(content_mode: str | None, style_notes: str | None) -> str
     if not base:
         return ARKNIGHTS_FAN_GUIDANCE
     return f"{base}\n{ARKNIGHTS_FAN_GUIDANCE}"
+
+
+def _required_literals(style_notes: str | None) -> list[str]:
+    """Fragments wrapped in 「」 must appear verbatim in a dialogue line.
+
+    Style notes are prose: a model reads "make sure line X happens" as a
+    suggestion and paraphrases. Pulling the quoted fragment out and checking
+    it mechanically is the only reliable way to keep a specific meme wording.
+    """
+    seen: list[str] = []
+    for match in _QUOTED.findall(style_notes or ""):
+        literal = match.strip()
+        if literal and literal not in seen:
+            seen.append(literal)
+    return seen
+
+
+def _literal_checker(
+    literals: list[str],
+    base: Callable[[EpisodeScript], None],
+) -> Callable[[EpisodeScript], None]:
+    if not literals:
+        return base
+
+    def check(script: EpisodeScript) -> None:
+        base(script)
+        dialogue = [
+            beat.text
+            for scene in script.scenes
+            for beat in scene.beats
+            if beat.type == "dialogue"
+        ]
+        missing = [
+            literal
+            for literal in literals
+            if not any(literal in text for text in dialogue)
+        ]
+        if missing:
+            joined = "、".join(f"「{item}」" for item in missing)
+            raise ValueError(
+                f"台词里没有出现必须原样照抄的素材 {joined}。"
+                "这些字样一个字都不能改写、不能只写进 summary，"
+                "必须让某个角色在 dialogue 的 text 里把它完整说出来（标点和数字写法保持一致）。"
+            )
+
+    return check
 
 
 class NotFound(Exception):
@@ -304,6 +363,9 @@ def generate_episode_script(
         SCENE_MIN=scene_min,
         SCENE_MAX=scene_max,
         EPISODE_SCHEMA=build_schema_hint(EpisodeScript),
+        STYLE_NOTES=(project.get("style_notes") or "").strip()
+        or "（本期没有额外要求，按正常节奏写）",
+        DIALOGUE_MIN_CHARS=max(200, int(target_duration * 3.0)),
         **prompt_settings(project["aspect_ratio"], target_duration),
     )
 
@@ -311,7 +373,7 @@ def generate_episode_script(
     if project.get("content_mode") == "fan":
         system_text = f"{system_text}\n\n{ARKNIGHTS_FAN_GUIDANCE}"
 
-    episode_max_tokens = max(8000, min(24000, target_duration * 75))
+    episode_max_tokens = max(16000, min(24000, target_duration * 90))
     result = provider.chat_json(
         prompt,
         EpisodeScript,
@@ -320,7 +382,9 @@ def generate_episode_script(
         max_tokens=episode_max_tokens,
         purpose="episode",
         meta={"episode_id": str(episode_id)},
-        validator=validate_script,
+        validator=_literal_checker(
+            _required_literals(project.get("style_notes")), validate_script
+        ),
     )
 
     script: EpisodeScript = result.data  # type: ignore[assignment]
@@ -372,6 +436,8 @@ __all__ = [
     "OutlineOutcome",
     "SCENE_MAX",
     "SCENE_MIN",
+    "_literal_checker",
+    "_required_literals",
     "create_outline",
     "generate_episode_script",
     "get_characters",

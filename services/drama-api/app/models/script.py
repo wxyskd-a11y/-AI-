@@ -342,7 +342,7 @@ class OutlineRequest(BaseModel):
     genre: str = Field(min_length=1, max_length=40)
     premise: str = Field(min_length=1, max_length=600)
     episode_count: int = Field(ge=1, le=30)
-    style_notes: str | None = Field(default=None, max_length=300)
+    style_notes: str | None = Field(default=None, max_length=1200)
     aspect_ratio: AspectRatio = "16:9"
     target_duration_sec: int = Field(default=DEFAULT_DURATION_SEC, gt=0, strict=True)
     content_mode: ContentMode = "original"

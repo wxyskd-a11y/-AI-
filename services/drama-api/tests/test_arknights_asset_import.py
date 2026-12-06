@@ -330,7 +330,9 @@ def test_hybrid_mode_m3_skips_puppet_shots_and_generates_key_full_image_shots(en
 
 
 def test_arknights_fan_guidance_and_workflow_graph():
+    from app.models.script import Beat, EpisodeScript, Scene
     from app.project_config import DEFAULT_DURATION_SEC, scene_count_range, shot_count_range
+    from app.rules import validate_script
 
     assert DEFAULT_DURATION_SEC == 180
     assert shot_count_range(180) == (30, 45)
@@ -340,6 +342,36 @@ def test_arknights_fan_guidance_and_workflow_graph():
     assert "明日方舟" in script_service._with_fan_guidance("fan", None)
     assert script_service._with_fan_guidance("original", None) == "（无）"
 
+    # Literal meme enforcement extracted from 「」 in style_notes
+    literals = script_service._required_literals("台词必须原样出现「刷了100遍mujica」")
+    assert literals == ["刷了100遍mujica"]
+    checker = script_service._literal_checker(literals, validate_script)
+    bad_script = EpisodeScript(
+        episode_no=1,
+        scenes=[
+            Scene(
+                scene_no=1,
+                location="影音室",
+                summary="测试场次一，足够八个字以上",
+                beats=[
+                    Beat(type="action", text="莫菲丝堵在门口"),
+                    Beat(type="dialogue", speaker="莫菲丝", text="看了一百遍", emotion="得意"),
+                ],
+            ),
+            Scene(
+                scene_no=2,
+                location="影音室",
+                summary="测试场次二，足够八个字以上",
+                beats=[
+                    Beat(type="action", text="博士叹了口气"),
+                    Beat(type="dialogue", speaker="博士", text="我要出门", emotion="平静"),
+                ],
+            ),
+        ],
+    )
+    with pytest.raises(ValueError, match="刷了100遍mujica"):
+        checker(bad_script)
+
     workflow_path = (
         Path(__file__).resolve().parents[3] / "workflows" / "arknights-fan-episode.json"
     )
@@ -347,6 +379,7 @@ def test_arknights_fan_guidance_and_workflow_graph():
     validator_node = next(n for n in workflow["nodes"] if n["name"] == "校验与默认配置")
     assert "target_duration_sec ?? 180" in validator_node["parameters"]["jsCode"]
     node_names = {node["name"] for node in workflow["nodes"]}
+    assert "读取梗库" in node_names and "注入热梗" in node_names
     for src, outputs in workflow["connections"].items():
         assert src in node_names
         for branches in outputs.get("main", []):

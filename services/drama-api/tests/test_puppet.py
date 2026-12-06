@@ -815,6 +815,7 @@ def test_builtin_sfx_and_skit_puppet_prompts_and_jp_voices(tmp_path):
         "PREMISE": "小刻想吃蜜饼",
         "EPISODE_COUNT": 1,
         "STYLE_NOTES": "明日方舟官方立绘风",
+        "DIALOGUE_MIN_CHARS": 360,
         "CHARACTER_MIN": 2,
         "CHARACTER_MAX": 4,
         "OUTLINE_SCHEMA": "{}",

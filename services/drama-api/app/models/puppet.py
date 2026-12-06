@@ -151,7 +151,7 @@ class ProjectSettingsPatchRequest(BaseModel):
     output_resolution: OutputResolution | None = None
     script_format: ScriptFormat | None = None
     bgm_volume: float | None = Field(default=None, ge=0.0, le=1.0)
-    style_notes: str | None = Field(default=None, max_length=600)
+    style_notes: str | None = Field(default=None, max_length=1200)
 
 
 class ProjectSettingsResponse(BaseModel):
