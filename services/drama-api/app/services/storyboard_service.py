@@ -7,6 +7,7 @@ ratio, render mode, tag hygiene) before anything is written.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
@@ -20,7 +21,34 @@ from app.rules import finalize_shots, high_limit, validate_storyboard_shape
 from app.services import prompts
 from app.services.media_coordination import require_no_render, require_no_video
 from app.services.schema_hint import build_schema_hint
-from app.services.script_service import NotFound, get_characters, get_episode, get_project
+from app.services.script_service import (
+    NotFound,
+    _required_literals,
+    get_characters,
+    get_episode,
+    get_project,
+)
+
+
+def _storyboard_literal_checker(
+    literals: list[str],
+    base: Callable[[StoryboardOut], None],
+) -> Callable[[StoryboardOut], None]:
+    if not literals:
+        return base
+
+    def check(out: StoryboardOut) -> None:
+        base(out)
+        lines = [line.text for shot in out.shots for line in shot.dialogue]
+        missing = [lit for lit in literals if not any(lit in text for text in lines)]
+        if missing:
+            joined = "、".join(f"「{item}」" for item in missing)
+            raise ValueError(
+                f"分镜 dialogue 里丢失了必须逐字保留的热梗/台词 {joined}。"
+                "拆镜时必须原样保留剧本台词里的这些字样，不得删减、改写或替换成同义词。"
+            )
+
+    return check
 
 
 @dataclass
@@ -110,7 +138,10 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
         max_tokens=max(12000, shot_max * 650),
         purpose="storyboard",
         meta={"episode_id": str(episode_id)},
-        validator=lambda out: validate_storyboard_shape(out, duration),
+        validator=_storyboard_literal_checker(
+            _required_literals(project.get("style_notes")),
+            lambda out: validate_storyboard_shape(out, duration),
+        ),
     )
 
     raw_shots: StoryboardOut = result.data  # type: ignore[assignment]

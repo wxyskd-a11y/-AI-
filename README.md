@@ -23,7 +23,12 @@ make up
 公开部署前自行替换占位值；真实值只放 `.env` 或部署环境的秘密变量中。
 修改数据库密码不会自动修改已有数据卷中的账号密码。
 
-## M1：剧本与分镜
+## M1：剧本与分镜（支持分阶段多模型：DeepSeek 剧情 + Gemini 台词）
+
+默认启用分阶段文本模型路由（可在 `.env` 中自由切换）：
+- `OUTLINE_LLM_PROVIDER=deepseek`：DeepSeek 负责构思剧情大纲（`/script/outline`）
+- `EPISODE_LLM_PROVIDER=gemini`：Gemini（默认 `GEMINI_TEXT_MODEL=gemini-3.1-pro-preview`）负责写单集人物对白与喜剧节奏（`/script/episode`）；若未配置 `GEMINI_API_KEY` 自动回退 DeepSeek
+- `STORYBOARD_LLM_PROVIDER=deepseek`：DeepSeek 负责拆混合分镜（`/storyboard/split`），并在剧本与分镜两阶段同时机械校验 `style_notes` 中 `「...」` 热梗字样是否逐字保留
 
 `POST /script/outline` 新增可省略的项目配置：
 
@@ -150,7 +155,22 @@ FFmpeg 运镜和字幕烧录由 M4 负责，M3 只生成静态画面。
 默认使用离线 `mock` 生图器（标准库生成确定性 PNG，画幅严格匹配 `16:9`/`9:16`，不联网、零费用）；
 设置 `IMAGE_PROVIDER=gemini` 与 `GEMINI_API_KEY` 后可切换至 Gemini 原生生图接口（支持多参考图输入）。
 
-面向二创动态漫工作流（如明日方舟二创，`content_mode="fan"` + `16:9`），M3 支持「手动上传已有立绘参考图」与「AI 自动补全缺失角色定妆图」双轨流程：
+面向二创动态漫工作流（如明日方舟二创，`content_mode="fan"` + `16:9`），M3 支持「手动上传已有立绘参考图」「AI 自动补全缺失角色定妆图」与「ChatGPT Plus 手绘重点 CG 接入」：
+
+```bash
+# 导出本集重点 CG（full_image）的 ChatGPT Plus 提示词清单与 PRTS 参考图链接
+curl http://localhost:8000/episodes/<EPISODE_ID>/cg-prompts
+
+# 启动本地目录监听（导出 CG_提示词清单.md 并在保存 shot_XX.png 后自动上传绑定分镜）
+python scripts/cg_import_watcher.py --episode-id <EPISODE_ID>
+
+# 或手动上传单镜 CG（Base64 PNG/JPEG/WEBP）
+curl -X PUT http://localhost:8000/episodes/<EPISODE_ID>/shots/5/image \
+  -H 'content-type: application/json' \
+  -d '{"image_base64":"<BASE64_IMAGE>","content_type":"image/png","source":"chatgpt_plus"}'
+```
+
+`workflows/arknights-fan-episode.json` 默认 `cg_mode="chatgpt_plus"`（跳过 Gemini M3 重点镜生图，输出 `cg_prompts_url` 与监听命令，等上传 CG 后再渲染；设为 `cg_mode="gemini"` 则继续自动生图并直出渲染）。
 
 ```bash
 # 1. 可选：为已有立绘的干员/角色手动上传参考图（Base64 PNG/JPEG/WEBP）

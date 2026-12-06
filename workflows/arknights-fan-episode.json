@@ -1,5 +1,5 @@
 {
-  "name": "明日方舟二创 · 热梗库 + PRTS 立绘背景 + 混合渲染 + DOVA BGM",
+  "name": "明日方舟二创 · 热梗库 + DS大纲/Gemini台词 + PRTS立绘 + ChatGPT Plus CG",
   "nodes": [
     {
       "parameters": {
@@ -17,7 +17,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body ?? {};\nconst premise = typeof body.premise === 'string' ? body.premise.trim() : '';\nif (!premise) {\n  throw new Error('请提供原创的明日方舟二创剧情 premise');\n}\nconst episodeCount = body.episode_count ?? 1;\nconst episodeNo = body.episode_no ?? 1;\nif (!Number.isInteger(episodeCount) || !Number.isInteger(episodeNo) || episodeNo < 1 || episodeNo > episodeCount) {\n  throw new Error('episode_no 必须在 1 到 episode_count 之间');\n}\nconst editMode = body.edit_mode ?? 'capcut';\nif (!['capcut', 'direct'].includes(editMode)) {\n  throw new Error('edit_mode 只能是 capcut 或 direct');\n}\nconst outline = {\n  genre: (typeof body.genre === 'string' && body.genre.trim()) ? body.genre.trim() : '明日方舟日常搞笑二创',\n  premise,\n  episode_count: episodeCount,\n  aspect_ratio: body.aspect_ratio ?? '16:9',\n  target_duration_sec: body.target_duration_sec ?? 180,\n  content_mode: 'fan',\n  render_style: 'puppet',\n  output_resolution: body.output_resolution ?? '1080p',\n  script_format: body.script_format ?? 'skit'\n};\nif (body.title) outline.title = body.title;\nif (body.style_notes) outline.style_notes = body.style_notes;\nreturn [{\n  json: {\n    outline,\n    episode_no: episodeNo,\n    meme_ids: Array.isArray(body.meme_ids) ? body.meme_ids : [],\n    meme_query: typeof body.meme_query === 'string' ? body.meme_query.trim() : '',\n    use_memes: body.use_memes ?? true,\n    prts_characters: Array.isArray(body.prts_characters) ? body.prts_characters : null,\n    prts_backgrounds: Array.isArray(body.prts_backgrounds) ? body.prts_backgrounds : [],\n    auto_expand_sprites: body.auto_expand_sprites ?? false,\n    dova_bgm: body.dova_bgm ?? null,\n    has_dova_bgm: Boolean(body.dova_bgm),\n    generate_key_shots: body.generate_key_shots ?? true,\n    edit_mode: editMode\n  }\n}];"
+        "jsCode": "const body = $input.first().json.body ?? {};\nconst premise = typeof body.premise === 'string' ? body.premise.trim() : '';\nif (!premise) {\n  throw new Error('请提供原创的明日方舟二创剧情 premise');\n}\nconst episodeCount = body.episode_count ?? 1;\nconst episodeNo = body.episode_no ?? 1;\nif (!Number.isInteger(episodeCount) || !Number.isInteger(episodeNo) || episodeNo < 1 || episodeNo > episodeCount) {\n  throw new Error('episode_no 必须在 1 到 episode_count 之间');\n}\nconst editMode = body.edit_mode ?? 'capcut';\nif (!['capcut', 'direct'].includes(editMode)) {\n  throw new Error('edit_mode 只能是 capcut 或 direct');\n}\nconst cgMode = body.cg_mode ?? 'chatgpt_plus';\nif (!['chatgpt_plus', 'gemini'].includes(cgMode)) {\n  throw new Error('cg_mode 只能是 chatgpt_plus 或 gemini');\n}\nconst outline = {\n  genre: (typeof body.genre === 'string' && body.genre.trim()) ? body.genre.trim() : '明日方舟日常搞笑二创',\n  premise,\n  episode_count: episodeCount,\n  aspect_ratio: body.aspect_ratio ?? '16:9',\n  target_duration_sec: body.target_duration_sec ?? 180,\n  content_mode: 'fan',\n  render_style: 'puppet',\n  output_resolution: body.output_resolution ?? '1080p',\n  script_format: body.script_format ?? 'skit'\n};\nif (body.title) outline.title = body.title;\nif (body.style_notes) outline.style_notes = body.style_notes;\nreturn [{\n  json: {\n    outline,\n    episode_no: episodeNo,\n    meme_ids: Array.isArray(body.meme_ids) ? body.meme_ids : [],\n    meme_query: typeof body.meme_query === 'string' ? body.meme_query.trim() : '',\n    use_memes: body.use_memes ?? true,\n    prts_characters: Array.isArray(body.prts_characters) ? body.prts_characters : null,\n    prts_backgrounds: Array.isArray(body.prts_backgrounds) ? body.prts_backgrounds : [],\n    auto_expand_sprites: body.auto_expand_sprites ?? false,\n    dova_bgm: body.dova_bgm ?? null,\n    has_dova_bgm: Boolean(body.dova_bgm),\n    cg_mode: cgMode,\n    generate_key_shots: body.generate_key_shots ?? true,\n    edit_mode: editMode\n  }\n}];"
       },
       "id": "ak000000-0000-4000-8000-000000000002",
       "name": "校验与默认配置",
@@ -40,7 +40,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// 读取 /data/memes.json，按 meme_ids / meme_query 精准命中或加权抽取 active 梗，完整注入 style_notes（<=1200 字），用「」包裹触发后端逐字校验\nconst MAX_NOTES = 1200;\nconst cfg = $('校验与默认配置').first().json;\nconst outline = { ...cfg.outline };\n\nlet memes = [];\nif (cfg.use_memes) {\n  try {\n    const bin = $input.first()?.binary?.data;\n    if (bin && this.helpers && typeof this.helpers.getBinaryDataBuffer === 'function') {\n      const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n      const parsed = JSON.parse(buf.toString('utf8'));\n      memes = Array.isArray(parsed) ? parsed : (parsed.memes || []);\n    }\n  } catch (e) {\n    memes = [];\n  }\n}\n\nconst active = memes.filter((m) => (m?.status || 'active') === 'active' && m?.template);\nconst picked = [];\nconst seen = new Set();\nconst addMeme = (m) => {\n  if (!m || seen.has(m.id)) return;\n  seen.add(m.id);\n  picked.push(m);\n};\n\n// 1. 显式指定的 meme_ids\nfor (const id of cfg.meme_ids || []) {\n  const hit = memes.find((m) => m.id === id);\n  if (hit) addMeme(hit);\n}\n// 2. 关键词定向匹配 meme_query\nif (cfg.meme_query) {\n  const q = cfg.meme_query.toLowerCase();\n  for (const m of active) {\n    const hay = `${m.name || ''} ${m.template || ''} ${m.meaning || ''}`.toLowerCase();\n    if (hay.includes(q)) addMeme(m);\n    if (picked.length >= 2) break;\n  }\n}\n// 3. 若未指定，按 use_count 加权抽取最多 2 条 active 梗\nif (picked.length === 0 && active.length > 0 && cfg.use_memes) {\n  const pool = active.map((m) => ({ m, w: 1 / (1 + Number(m.use_count || 0)) }));\n  const n = Math.min(2, pool.length);\n  for (let i = 0; i < n; i++) {\n    const total = pool.reduce((s, p) => s + p.w, 0);\n    let r = Math.random() * total;\n    let idx = 0;\n    for (; idx < pool.length; idx++) {\n      r -= pool[idx].w;\n      if (r <= 0) break;\n    }\n    if (idx >= pool.length) idx = pool.length - 1;\n    addMeme(pool[idx].m);\n    pool.splice(idx, 1);\n  }\n}\n\nconst clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\nconst frags = picked.map((m, i) => {\n  const lit = clean(m.template).replace(/[。！!？?]+$/, '');\n  return `${i + 1}. 梗「${lit}」：含义=${clean(m.meaning)}；用法=${clean(m.usage_tip)}`;\n});\nconst block = frags.length ? '【热梗硬要求：台词必须逐字出现以下「」内词句，不要解释梗】\\n' + frags.join('\\n') : '';\nconst existing = clean(outline.style_notes);\nconst merged = [existing, block].filter(Boolean).join('\\n').slice(0, MAX_NOTES);\nif (merged) outline.style_notes = merged;\n\nreturn [{ json: { outline, picked_ids: picked.map((m) => m.id), picked_names: picked.map((m) => m.name) } }];"
+        "jsCode": "// 读取 /data/memes.json，按 meme_ids / meme_query 精准命中或加权抽取 active 梗，完整注入 style_notes（<=1200 字），用「」包裹触发后端逐字校验\nconst MAX_NOTES = 1200;\nconst cfg = $('校验与默认配置').first().json;\nconst outline = { ...cfg.outline };\n\nlet memes = [];\nif (cfg.use_memes) {\n  try {\n    const bin = $input.first()?.binary?.data;\n    if (bin && this.helpers && typeof this.helpers.getBinaryDataBuffer === 'function') {\n      const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n      const parsed = JSON.parse(buf.toString('utf8'));\n      memes = Array.isArray(parsed) ? parsed : (parsed.memes || []);\n    }\n  } catch (e) {\n    memes = [];\n  }\n}\n\nconst active = memes.filter((m) => (m?.status || 'active') === 'active' && m?.template);\nconst picked = [];\nconst seen = new Set();\nconst addMeme = (m) => {\n  if (!m || seen.has(m.id)) return;\n  seen.add(m.id);\n  picked.push(m);\n};\n\nfor (const id of cfg.meme_ids || []) {\n  const hit = memes.find((m) => m.id === id);\n  if (hit) addMeme(hit);\n}\nif (cfg.meme_query) {\n  const q = cfg.meme_query.toLowerCase();\n  for (const m of active) {\n    const hay = `${m.name || ''} ${m.template || ''} ${m.meaning || ''}`.toLowerCase();\n    if (hay.includes(q)) addMeme(m);\n    if (picked.length >= 2) break;\n  }\n}\nif (picked.length === 0 && active.length > 0 && cfg.use_memes) {\n  const pool = active.map((m) => ({ m, w: 1 / (1 + Number(m.use_count || 0)) }));\n  const n = Math.min(2, pool.length);\n  for (let i = 0; i < n; i++) {\n    const total = pool.reduce((s, p) => s + p.w, 0);\n    let r = Math.random() * total;\n    let idx = 0;\n    for (; idx < pool.length; idx++) {\n      r -= pool[idx].w;\n      if (r <= 0) break;\n    }\n    if (idx >= pool.length) idx = pool.length - 1;\n    addMeme(pool[idx].m);\n    pool.splice(idx, 1);\n  }\n}\n\nconst clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();\nconst frags = picked.map((m, i) => {\n  const lit = clean(m.template).replace(/[。！!？?]+$/, '');\n  return `${i + 1}. 梗「${lit}」：含义=${clean(m.meaning)}；用法=${clean(m.usage_tip)}`;\n});\nconst block = frags.length ? '【热梗硬要求：台词必须逐字出现以下「」内词句，不要解释梗】\\n' + frags.join('\\n') : '';\nconst existing = clean(outline.style_notes);\nconst merged = [existing, block].filter(Boolean).join('\\n').slice(0, MAX_NOTES);\nif (merged) outline.style_notes = merged;\n\nreturn [{ json: { outline, picked_ids: picked.map((m) => m.id), picked_names: picked.map((m) => m.name) } }];"
       },
       "id": "ak000000-0000-4000-8000-000000000016",
       "name": "注入热梗",
@@ -83,7 +83,7 @@
         "options": { "timeout": 240000 }
       },
       "id": "ak000000-0000-4000-8000-000000000005",
-      "name": "M1 生成剧本",
+      "name": "M1 生成剧本（Gemini 台词）",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [1320, 0]
@@ -177,13 +177,45 @@
     },
     {
       "parameters": {
-        "jsCode": "const episode_id = $('提取剧集与角色').first().json.episode_id;\nconst cfg = $('校验与默认配置').first().json;\nconst voiceTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/voice/synthesize', body: { episode_id }, json: true });\nlet imgTask = null;\nif (cfg.generate_key_shots) {\n  imgTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/image/generate', body: { episode_id, overwrite: false }, json: true });\n}\nconst deadline = Date.now() + 600000;\nlet voiceStatus = voiceTask.status;\nwhile (['queued', 'running'].includes(voiceStatus) && Date.now() < deadline) {\n  await new Promise(r => setTimeout(r, 2500));\n  const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/voice/tasks/' + voiceTask.task_id, json: true });\n  voiceStatus = res.status;\n}\nif (voiceStatus !== 'completed') throw new Error('语音合成未完成：' + voiceStatus);\nlet imgStatus = 'skipped';\nif (imgTask) {\n  imgStatus = imgTask.status;\n  while (['queued', 'running'].includes(imgStatus) && Date.now() < deadline) {\n    await new Promise(r => setTimeout(r, 2500));\n    const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/image/tasks/' + imgTask.task_id, json: true });\n    imgStatus = res.status;\n  }\n  if (!['completed', 'partial_failed'].includes(imgStatus)) throw new Error('重点镜头生图未完成：' + imgStatus);\n}\nreturn [{ json: { episode_id, voice_status: voiceStatus, key_shot_image_status: imgStatus, edit_mode: cfg.edit_mode } }];"
+        "jsCode": "const episode_id = $('提取剧集与角色').first().json.episode_id;\nconst project_id = $('提取剧集与角色').first().json.project_id;\nconst cfg = $('校验与默认配置').first().json;\nconst voiceTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/voice/synthesize', body: { episode_id }, json: true });\nlet imgTask = null;\nif (cfg.cg_mode === 'gemini' && cfg.generate_key_shots) {\n  imgTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/image/generate', body: { episode_id, overwrite: false }, json: true });\n}\nconst deadline = Date.now() + 600000;\nlet voiceStatus = voiceTask.status;\nwhile (['queued', 'running'].includes(voiceStatus) && Date.now() < deadline) {\n  await new Promise(r => setTimeout(r, 2500));\n  const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/voice/tasks/' + voiceTask.task_id, json: true });\n  voiceStatus = res.status;\n}\nif (voiceStatus !== 'completed') throw new Error('语音合成未完成：' + voiceStatus);\n\nlet imgStatus = 'skipped';\nlet needsExternalCg = false;\nlet pendingCgShots = [];\nif (imgTask) {\n  imgStatus = imgTask.status;\n  while (['queued', 'running'].includes(imgStatus) && Date.now() < deadline) {\n    await new Promise(r => setTimeout(r, 2500));\n    const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/image/tasks/' + imgTask.task_id, json: true });\n    imgStatus = res.status;\n  }\n  if (!['completed', 'partial_failed'].includes(imgStatus)) throw new Error('重点镜头生图未完成：' + imgStatus);\n} else if (cfg.cg_mode === 'chatgpt_plus' && cfg.generate_key_shots) {\n  const cgPack = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/episodes/' + episode_id + '/cg-prompts', json: true });\n  pendingCgShots = (cgPack.shots || []).filter(s => !s.has_image).map(s => ({ shot_no: s.shot_no, filename: s.suggested_filename }));\n  needsExternalCg = pendingCgShots.length > 0;\n  imgStatus = needsExternalCg ? 'awaiting_chatgpt_plus_cg' : 'no_cg_needed';\n}\nreturn [{ json: { project_id, episode_id, voice_status: voiceStatus, cg_mode: cfg.cg_mode, key_shot_image_status: imgStatus, needs_external_cg: needsExternalCg, pending_cg_shots: pendingCgShots, edit_mode: cfg.edit_mode } }];"
       },
       "id": "ak000000-0000-4000-8000-000000000012",
-      "name": "M2 配音与 M3 重点镜头补画",
+      "name": "M2 配音与重点镜头 CG 分流",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [2880, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "ak-cg-cond-1",
+              "leftValue": "={{ $json.needs_external_cg }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ak000000-0000-4000-8000-000000000017",
+      "name": "是否等待 ChatGPT Plus CG",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3100, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cur = $input.first().json;\nreturn [{\n  json: {\n    project_id: cur.project_id,\n    episode_id: cur.episode_id,\n    picked_memes: $('注入热梗').first().json.picked_names,\n    cg_mode: cur.cg_mode,\n    status: 'awaiting_chatgpt_plus_cg',\n    pending_cg_shots: cur.pending_cg_shots,\n    cg_prompts_url: 'http://127.0.0.1:8000/episodes/' + cur.episode_id + '/cg-prompts',\n    watcher_command: 'python scripts/cg_import_watcher.py --episode-id ' + cur.episode_id,\n    next_step: '使用 ChatGPT Plus 按提示词绘制上述镜头并保存为 shot_XX.png，自动绑定后调用 POST /render/episode 渲染'\n  }\n}];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000018",
+      "name": "输出 ChatGPT Plus CG 提示词清单",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3340, -140]
     },
     {
       "parameters": {
@@ -198,7 +230,7 @@
       "name": "M4/M7 提交混合 1080p 渲染",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [3120, 0]
+      "position": [3340, 100]
     },
     {
       "parameters": {
@@ -208,7 +240,7 @@
       "name": "等待渲染完成并输出审核链接",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [3360, 0]
+      "position": [3580, 100]
     }
   ],
   "connections": {
@@ -228,9 +260,9 @@
       "main": [[{ "node": "提取剧集与角色", "type": "main", "index": 0 }]]
     },
     "提取剧集与角色": {
-      "main": [[{ "node": "M1 生成剧本", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "M1 生成剧本（Gemini 台词）", "type": "main", "index": 0 }]]
     },
-    "M1 生成剧本": {
+    "M1 生成剧本（Gemini 台词）": {
       "main": [[{ "node": "M1 拆分混合分镜", "type": "main", "index": 0 }]]
     },
     "M1 拆分混合分镜": {
@@ -248,14 +280,20 @@
     "是否导入 DOVA BGM": {
       "main": [
         [{ "node": "绑定 DOVA-SYNDROME BGM", "type": "main", "index": 0 }],
-        [{ "node": "M2 配音与 M3 重点镜头补画", "type": "main", "index": 0 }]
+        [{ "node": "M2 配音与重点镜头 CG 分流", "type": "main", "index": 0 }]
       ]
     },
     "绑定 DOVA-SYNDROME BGM": {
-      "main": [[{ "node": "M2 配音与 M3 重点镜头补画", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "M2 配音与重点镜头 CG 分流", "type": "main", "index": 0 }]]
     },
-    "M2 配音与 M3 重点镜头补画": {
-      "main": [[{ "node": "M4/M7 提交混合 1080p 渲染", "type": "main", "index": 0 }]]
+    "M2 配音与重点镜头 CG 分流": {
+      "main": [[{ "node": "是否等待 ChatGPT Plus CG", "type": "main", "index": 0 }]]
+    },
+    "是否等待 ChatGPT Plus CG": {
+      "main": [
+        [{ "node": "输出 ChatGPT Plus CG 提示词清单", "type": "main", "index": 0 }],
+        [{ "node": "M4/M7 提交混合 1080p 渲染", "type": "main", "index": 0 }]
+      ]
     },
     "M4/M7 提交混合 1080p 渲染": {
       "main": [[{ "node": "等待渲染完成并输出审核链接", "type": "main", "index": 0 }]]

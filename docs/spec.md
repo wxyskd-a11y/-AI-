@@ -669,4 +669,19 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
   - `POST /characters/{character_id}/import-sprite`：拉取干员基准立绘（支持 `e0`/`e2`/`skin` 阶次与 `e2→e0` 回退），同步写入 `character_sprites` 与 `characters.ref_image_url`，在 `assets` 记录 `platform_sprite_import` 出处，并按 `auto_expand_sprites` 自动入队 `sprite_tasks`（`overwrite=false`，保留 PRTS 基准图并由 AI 扩展多表情与 `mouth_open`/`eyes_closed`）。
   - `POST /projects/{project_id}/backgrounds/{key}/import` 与 `POST /projects/{project_id}/import-assets`：单张或批量导入 PRTS AVG 背景与角色立绘，记录 `platform_background_import` 出处。
 - **混合渲染与提示词**：`content_mode="fan"` 在大纲与剧本阶段注入《明日方舟》世界观及 PRTS 官方干员代号约束；`storyboard_puppet.md` 区分普通镜头（`shot_type="puppet"`）与重点镜头（`importance="high"` 可选 `shot_type="full_image"`）；`image_service.generate_episode_images` 在未显式传 `shot_nos` 时自动跳过 `shot_type="puppet"` 镜头（`source="skipped_puppet"`），仅对 `full_image` 重点镜头调用 Gemini。
-- **n8n 编排**：新增 `workflows/arknights-fan-episode.json`（Webhook `arknights-fan-episode`），默认 `16:9` / `1080p` / `target_duration_sec=180`（3 分钟，30～45 镜、4～7 场景） / `content_mode="fan"` / `render_style="puppet"` / `edit_mode="capcut"`，串联 PRTS 批量导入、AI 差分轮询、DOVA-SYNDROME BGM 绑定、配音与重点镜头补画及混合渲染；配套按时长动态放宽剧本/分镜 `max_tokens`、DeepSeek/Gemini 终审请求超时（240s）与 n8n 渲染轮询窗口（20 分钟）。
+- **n8n 编排**：新增 `workflows/arknights-fan-episode.json`（Webhook `arknights-fan-episode`），默认 `16:9` / `1080p` / `target_duration_sec=180`（3 分钟，30～45 镜、4～7 场景） / `content_mode="fan"` / `render_style="puppet"` / `cg_mode="chatgpt_plus"` / `edit_mode="capcut"`，串联热梗库注入（`/data/memes.json`）、DS 大纲、Gemini 台词、分镜热梗逐字校验、PRTS 批量导入、DOVA-SYNDROME BGM 绑定、配音与 CG 分流及混合渲染。
+
+---
+
+## 分阶段 LLM（DeepSeek + Gemini）与 ChatGPT Plus CG 工作流
+
+### 分阶段文本模型路由
+- 新增 `app/providers/llm/gemini.py`（`GeminiLLMProvider`），经 `POST {GEMINI_BASE_URL}/v1beta/models/{GEMINI_TEXT_MODEL}:generateContent` + `x-goog-api-key` + `responseMimeType="application/json"` 调用 Gemini 文本模型（2026-12-06 实测确认 `gemini-3.1-pro-preview` 与 `gemini-3.5-flash` 可用，`gemini-2.5-pro/flash` 已对新用户下线），自动过滤 `thought: true` 分片并计入 `thoughtsTokenCount`。
+- 新增配置项 `OUTLINE_LLM_PROVIDER`（默认 `deepseek`）、`EPISODE_LLM_PROVIDER`（默认 `gemini`）、`STORYBOARD_LLM_PROVIDER`（默认 `deepseek`）、`GEMINI_TEXT_MODEL`（默认 `gemini-3.1-pro-preview`）；未配置 `GEMINI_API_KEY` 时自动回退 DeepSeek 保持离线与向后兼容。
+- `storyboard_service.split_storyboard` 新增 `_storyboard_literal_checker`，与 `script_service._literal_checker` 一致强制保留 `style_notes` 中 `「...」` 热梗字样，防止拆镜阶段改写或丢失关键台词。
+
+### ChatGPT Plus CG 提示词导出与本地目录自动导入
+- `GET /episodes/{episode_id}/cg-prompts`（可选 `?include_all=true`）：导出本集 `shot_type="full_image"` 重点 CG 镜头的完整绘画清单（含 16:9 二次元 CG 提示词、正常头身比约束、出场角色外貌锚点、PRTS 官方立绘 `source_url` 与建议保存文件名 `shot_XX.png`）。
+- `PUT /episodes/{episode_id}/shots/{shot_no}/image`：接收 ≤10 MiB Base64 PNG/JPEG/WEBP 及 `source`（默认 `chatgpt_plus`），在确认无活跃渲染/视频任务后上传至 MinIO `shot_image_key`、登记 `shot_image` 资产并推进 `shots.status="image_done"`，跳过 Gemini M3 生图。
+- `scripts/cg_import_watcher.py`：零新增依赖、仅允许环回 `127.0.0.1`，先写出 `CG_提示词清单.md` 到本地目录（默认 `~/Pictures/AI短剧CG/<episode_id>`），随后监听保存的 `shot_XX.png` / `第X镜.png`，写入稳定后按 SHA-256 去重自动上传绑定。
+- 零新增第三方依赖（沿用 `httpx` 与标准库）。

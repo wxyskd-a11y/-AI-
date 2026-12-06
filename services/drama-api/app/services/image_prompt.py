@@ -172,6 +172,48 @@ def build_sprite_prompt(
     return "\n".join(sections)
 
 
+def build_chatgpt_cg_prompt(
+    project: dict,
+    shot: dict,
+    matched_characters: list[dict],
+    *,
+    has_ref_urls: bool = False,
+) -> str:
+    """Assemble a ready-to-paste ChatGPT Plus image generation prompt for a key CG shot."""
+    aspect_ratio = project.get("aspect_ratio") or "16:9"
+    composition = COMPOSITION.get(aspect_ratio, COMPOSITION["16:9"])
+    orientation = "横屏 16:9 宽银幕" if aspect_ratio == "16:9" else f"{aspect_ratio} 画幅"
+    title = project.get("title") or "二创短剧"
+    sections = [
+        f"请绘制一张高完成度二次元动画关键帧 CG 插画（{orientation}），"
+        f"用于《{title}》名场面特写。",
+        f"构图规范：{composition}。{_SAFE_MARGIN_RULE}",
+        "画风与比例：严格采用精致日系商业动画/手游 CG 质感，正常官方头身比（禁止 Q 版/二头身），"
+        "线条利落、光影层次丰富、表情张力强。",
+        f"场景与景别：{shot.get('scene') or '未指定场景'} / {shot.get('shot_size') or 'medium'}",
+        f"核心画面：{(shot.get('visual_prompt') or '').strip()}",
+    ]
+    if matched_characters:
+        char_lines = []
+        for char in matched_characters:
+            anchor = (char.get("appearance_prompt") or "").strip()
+            if anchor:
+                char_lines.append(f"- {char['name']}：{anchor}")
+            else:
+                char_lines.append(f"- {char['name']}")
+        ref_note = (
+            "（如果同时上传了对应角色官方立绘作为附件，请严格对齐其发色、发型、瞳色、种族特征与服装细节）"
+            if has_ref_urls
+            else ""
+        )
+        sections.append(f"出场角色设定{ref_note}：\n" + "\n".join(char_lines))
+
+    if project.get("content_mode") == "fan":
+        sections.append(_FAN_CONSISTENCY_RULE)
+    sections.append(_NO_TEXT_RULE)
+    return "\n".join(sections)
+
+
 def build_background_prompt(project: dict, scene_description: str) -> str:
     """Assemble an empty no-character background plate prompt for M7 puppet shots."""
     aspect_ratio = project.get("aspect_ratio") or "16:9"
@@ -192,6 +234,7 @@ __all__ = [
     "MAX_REF_IMAGES",
     "build_background_prompt",
     "build_character_ref_prompt",
+    "build_chatgpt_cg_prompt",
     "build_shot_image_prompt",
     "build_sprite_prompt",
     "match_shot_characters",

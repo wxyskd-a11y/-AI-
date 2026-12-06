@@ -1,6 +1,7 @@
 """Environment configuration; errors never include credential values."""
 
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -29,7 +30,11 @@ class Settings(BaseSettings):
     deepseek_model: str = Field(default="deepseek-flash", min_length=1)
     gemini_api_key: SecretStr | None = None
     gemini_base_url: str = Field(default="https://generativelanguage.googleapis.com", min_length=1)
+    gemini_text_model: str = Field(default="gemini-3.1-pro-preview", min_length=1)
     gemini_image_model: str = Field(default="gemini-2.5-flash-image", min_length=1)
+    outline_llm_provider: Literal["deepseek", "gemini"] = "deepseek"
+    episode_llm_provider: Literal["deepseek", "gemini"] = "gemini"
+    storyboard_llm_provider: Literal["deepseek", "gemini"] = "deepseek"
     final_review_enabled: bool = False
     capcut_handoff_enabled: bool = False
     capcut_default_edit: bool = False

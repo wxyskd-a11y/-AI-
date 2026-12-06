@@ -23,8 +23,24 @@ def _engine(request: Request):
     return request.app.state.engine
 
 
-def _provider(request: Request):
-    return request.app.state.provider
+def _stage_provider(request: Request, attr: str):
+    state = request.app.state
+    base = state.provider
+    initial = getattr(state, "_initial_provider", None)
+    stage = getattr(state, attr, None)
+    if initial is not None and base is not initial:
+        initial_stages = getattr(state, "_initial_stage_providers", {})
+        if stage is None or stage is initial_stages.get(attr):
+            return base
+    return stage or base
+
+
+def _outline_provider(request: Request):
+    return _stage_provider(request, "outline_provider")
+
+
+def _episode_provider(request: Request):
+    return _stage_provider(request, "episode_provider")
 
 
 @router.post(
@@ -35,7 +51,9 @@ def _provider(request: Request):
 )
 def create_outline(payload: OutlineRequest, request: Request) -> OutlineResponse:
     try:
-        outcome = script_service.create_outline(_engine(request), _provider(request), payload)
+        outcome = script_service.create_outline(
+            _engine(request), _outline_provider(request), payload
+        )
     except LLMExhaustedError as exc:
         raise HTTPException(
             status_code=502,
@@ -80,7 +98,7 @@ def create_outline(payload: OutlineRequest, request: Request) -> OutlineResponse
 def create_episode(payload: EpisodeIdRequest, request: Request) -> EpisodeResponse:
     try:
         outcome = script_service.generate_episode_script(
-            _engine(request), _provider(request), payload.episode_id
+            _engine(request), _episode_provider(request), payload.episode_id
         )
     except NotFound as exc:
         raise HTTPException(

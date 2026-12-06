@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.models.http import ErrorResponse
 from app.models.image import (
     CharacterRefsRequest,
     CharacterRefUploadRequest,
     CharacterRefUploadResponse,
+    EpisodeCGPromptsResponse,
     EpisodeImageGenerateRequest,
     ImageTaskResponse,
+    ShotImageUploadRequest,
+    ShotImageUploadResponse,
 )
 from app.providers.storage.base import StorageError
 from app.services import image_service, image_tasks
@@ -125,3 +129,62 @@ def get_task(task_id: UUID, request: Request) -> ImageTaskResponse:
         return image_tasks.get(request.app.state.engine, task_id)
     except NotFound as exc:
         raise _http_error(exc) from exc
+
+
+@router.get(
+    "/episodes/{episode_id}/cg-prompts",
+    response_model=EpisodeCGPromptsResponse,
+    summary="导出本集重点镜头（full_image）的 ChatGPT Plus 绘画提示词清单",
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+def get_episode_cg_prompts(
+    episode_id: UUID,
+    request: Request,
+    include_all: Annotated[
+        bool, Query(description="是否包含全部镜头（默认仅 full_image 重点 CG）")
+    ] = False,
+) -> EpisodeCGPromptsResponse:
+    try:
+        return image_service.list_episode_cg_prompts(
+            request.app.state.engine, episode_id, include_all=include_all
+        )
+    except (NotFound, ValueError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.put(
+    "/episodes/{episode_id}/shots/{shot_no}/image",
+    response_model=ShotImageUploadResponse,
+    summary="手动上传单镜 CG 图（如 ChatGPT Plus 生成），绑定到分镜并跳过 AI 生图",
+    responses={code: {"model": ErrorResponse} for code in (400, 404, 409, 502)},
+)
+def upload_shot_image(
+    episode_id: UUID,
+    shot_no: int,
+    payload: ShotImageUploadRequest,
+    request: Request,
+) -> ShotImageUploadResponse:
+    try:
+        outcome = image_service.upload_shot_image(
+            request.app.state.engine,
+            request.app.state.storage,
+            episode_id,
+            shot_no,
+            image_base64=payload.image_base64,
+            declared_content_type=payload.content_type,
+            source=payload.source,
+        )
+    except EpisodeBusy as exc:
+        raise HTTPException(409, detail={"code": "EPISODE_BUSY", "message": str(exc)}) from exc
+    except (NotFound, ValueError, StorageError) as exc:
+        raise _http_error(exc) from exc
+    return ShotImageUploadResponse(
+        episode_id=outcome.episode_id,
+        shot_no=outcome.shot_no,
+        image_url=outcome.image_url,
+        source=outcome.source,
+        width=outcome.width,
+        height=outcome.height,
+        content_type=outcome.content_type,
+        status=outcome.status,
+    )

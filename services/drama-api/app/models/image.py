@@ -92,3 +92,57 @@ class ImageTaskResponse(BaseModel):
     error_code: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ShotImageUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image_base64: str = Field(min_length=1)
+    content_type: AllowedImageMime | None = None
+    source: str = Field(default="chatgpt_plus", min_length=1, max_length=64)
+
+
+class ShotImageUploadResponse(BaseModel):
+    episode_id: UUID
+    shot_no: int
+    image_url: str
+    source: str
+    width: int
+    height: int
+    content_type: AllowedImageMime
+    status: str
+
+
+class CGPromptRefCharacter(BaseModel):
+    name: str
+    appearance_prompt: str = ""
+    ref_image_url: str | None = None
+    source_url: str | None = None
+
+
+class CGPromptShotItem(BaseModel):
+    shot_no: int
+    scene: str
+    shot_size: str
+    importance: str
+    shot_type: str
+    has_image: bool
+    image_url: str | None = None
+    suggested_filename: str
+    dialogue_summary: str = ""
+    visual_prompt: str
+    chatgpt_prompt: str
+    ref_characters: list[CGPromptRefCharacter] = Field(default_factory=list)
+
+
+class EpisodeCGPromptsResponse(BaseModel):
+    episode_id: UUID
+    project_id: UUID
+    drama_title: str
+    episode_no: int
+    aspect_ratio: str
+    output_resolution: str
+    total_shots: int
+    cg_shot_count: int
+    completed_cg_count: int
+    shots: list[CGPromptShotItem] = Field(default_factory=list)

@@ -13,8 +13,14 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, case, delete, func, select, update
 
-from app.models.image import CharacterRefItem, ShotImageItem
-from app.models.tables import assets, characters, shots, utcnow
+from app.models.image import (
+    CGPromptRefCharacter,
+    CGPromptShotItem,
+    CharacterRefItem,
+    EpisodeCGPromptsResponse,
+    ShotImageItem,
+)
+from app.models.tables import assets, characters, episodes, shots, utcnow
 from app.providers.image.base import ImageError, ImageProvider, ImageRequest, ImageResult, RefImage
 from app.providers.image.png import ext_for_content_type, parse_image_info
 from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
@@ -22,9 +28,11 @@ from app.services import script_service, storyboard_service
 from app.services.image_prompt import (
     MAX_REF_IMAGES,
     build_character_ref_prompt,
+    build_chatgpt_cg_prompt,
     build_shot_image_prompt,
     match_shot_characters,
 )
+from app.services.media_coordination import require_no_render, require_no_video
 from app.services.script_service import NotFound
 
 IMAGE_ATTEMPTS = 3  # 1 try + 2 retries, matching M1/M2
@@ -546,6 +554,245 @@ def generate_episode_images(
     )
 
 
+# --------------------------------------------------------------------------- #
+# External CG workflow (ChatGPT Plus prompt pack + manual shot CG upload)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class UploadShotImageOutcome:
+    episode_id: UUID
+    shot_no: int
+    image_url: str
+    source: str
+    width: int
+    height: int
+    content_type: str
+    status: str
+
+
+def _decode_image_base64(
+    image_base64: str, declared_content_type: str | None = None
+) -> tuple[bytes, str, int, int]:
+    raw_b64 = image_base64.strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+    try:
+        data = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("image_base64 不是合法的 Base64 编码") from None
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError(f"图片体积超过上限 {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+    content_type, width, height = parse_image_info(data)
+    if declared_content_type and declared_content_type != content_type:
+        raise ValueError(
+            f"声明的 content_type（{declared_content_type}）与实际图片格式（{content_type}）不一致"
+        )
+    return data, content_type, width, height
+
+
+def _sprite_source_urls_by_character(engine: Engine, project_id: UUID) -> dict[str, str]:
+    """Return PRTS/platform direct image URLs keyed by character_id or character_name."""
+    mapping: dict[str, str] = {}
+    with engine.connect() as connection:
+        rows = connection.execute(
+            select(assets.c.meta_json)
+            .where(
+                assets.c.project_id == project_id,
+                assets.c.kind == "platform_sprite_import",
+            )
+            .order_by(assets.c.created_at.desc())
+        ).scalars()
+        for meta in rows:
+            if not isinstance(meta, dict):
+                continue
+            source_url = (meta.get("source_url") or "").strip()
+            if not source_url:
+                continue
+            cid = str(meta.get("character_id") or "").strip()
+            cname = str(meta.get("character_name") or "").strip()
+            if cid and cid not in mapping:
+                mapping[cid] = source_url
+            if cname and cname not in mapping:
+                mapping[cname] = source_url
+    return mapping
+
+
+def list_episode_cg_prompts(
+    engine: Engine, episode_id: UUID, *, include_all: bool = False
+) -> EpisodeCGPromptsResponse:
+    episode = script_service.get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    project = script_service.get_project(engine, episode["project_id"])
+    if project is None:
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+    rows = storyboard_service.list_shots(engine, episode_id)
+    if not rows:
+        raise ValueError("这一集还没有分镜，请先调用 /storyboard/split")
+
+    cast = script_service.get_characters(engine, project["id"])
+    source_urls = _sprite_source_urls_by_character(engine, project["id"])
+
+    targets = (
+        rows
+        if include_all
+        else [row for row in rows if (row.get("shot_type") or "full_image") == "full_image"]
+    )
+
+    items: list[CGPromptShotItem] = []
+    completed = 0
+    for shot in targets:
+        shot_no = int(shot["shot_no"])
+        matched = match_shot_characters(shot, cast)
+        ref_chars = [
+            CGPromptRefCharacter(
+                name=char["name"],
+                appearance_prompt=(char.get("appearance_prompt") or "").strip(),
+                ref_image_url=char.get("ref_image_url"),
+                source_url=source_urls.get(str(char["id"])) or source_urls.get(char["name"]),
+            )
+            for char in matched
+        ]
+        has_refs = any(item.source_url or item.ref_image_url for item in ref_chars)
+        dialogue_parts = [
+            f"{(line.get('speaker') or '').strip()}：{(line.get('text') or '').strip()}"
+            for line in (shot.get("dialogue_json") or [])
+            if (line.get("text") or "").strip()
+        ]
+        has_image = bool(shot.get("image_url"))
+        if has_image:
+            completed += 1
+        filename = f"shot_{shot_no:02d}.png" if shot_no < 100 else f"shot_{shot_no:03d}.png"
+        items.append(
+            CGPromptShotItem(
+                shot_no=shot_no,
+                scene=shot.get("scene") or "",
+                shot_size=shot.get("shot_size") or "medium",
+                importance=shot.get("importance") or "mid",
+                shot_type=shot.get("shot_type") or "full_image",
+                has_image=has_image,
+                image_url=shot.get("image_url"),
+                suggested_filename=filename,
+                dialogue_summary=" / ".join(dialogue_parts),
+                visual_prompt=(shot.get("visual_prompt") or "").strip(),
+                chatgpt_prompt=build_chatgpt_cg_prompt(
+                    project, shot, matched, has_ref_urls=has_refs
+                ),
+                ref_characters=ref_chars,
+            )
+        )
+
+    return EpisodeCGPromptsResponse(
+        episode_id=episode_id,
+        project_id=project["id"],
+        drama_title=project["title"],
+        episode_no=int(episode["episode_no"]),
+        aspect_ratio=project["aspect_ratio"],
+        output_resolution=project.get("output_resolution") or "1080p",
+        total_shots=len(rows),
+        cg_shot_count=len(items),
+        completed_cg_count=completed,
+        shots=items,
+    )
+
+
+def upload_shot_image(
+    engine: Engine,
+    storage: ObjectStorage,
+    episode_id: UUID,
+    shot_no: int,
+    *,
+    image_base64: str,
+    declared_content_type: str | None = None,
+    source: str = "chatgpt_plus",
+) -> UploadShotImageOutcome:
+    episode = script_service.get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    project = script_service.get_project(engine, episode["project_id"])
+    if project is None:
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+
+    with engine.connect() as connection:
+        shot = (
+            connection.execute(
+                select(shots).where(
+                    shots.c.episode_id == episode_id,
+                    shots.c.shot_no == shot_no,
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if shot is None:
+            raise NotFound(f"镜头不存在：episode={episode_id}, shot_no={shot_no}")
+        require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
+
+    data, content_type, width, height = _decode_image_base64(image_base64, declared_content_type)
+    ext = ext_for_content_type(content_type)
+    key = shot_image_key(project["id"], int(episode["episode_no"]), shot_no, ext)
+    stored_url = storage.put(key, data, content_type)
+    stamp = utcnow()
+    meta = {
+        "episode_id": str(episode_id),
+        "shot_no": shot_no,
+        "aspect_ratio": project["aspect_ratio"],
+        "content_mode": project["content_mode"],
+        "source": source,
+        "content_type": content_type,
+        "width": width,
+        "height": height,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    finished_status = case(
+        (shots.c.status.in_(("pending", "failed", "audio_done")), "image_done"),
+        else_=shots.c.status,
+    )
+
+    with engine.begin() as connection:
+        connection.execute(
+            select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
+        ).scalar_one()
+        require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
+        _remove_shot_image_assets(connection, project["id"], stored_url, shot.get("image_url"))
+        connection.execute(
+            assets.insert().values(
+                id=uuid4(),
+                project_id=project["id"],
+                kind="shot_image",
+                url=stored_url,
+                meta_json=meta,
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        status = connection.execute(
+            update(shots)
+            .where(shots.c.id == shot["id"])
+            .values(
+                image_url=stored_url,
+                video_url=None,
+                status=finished_status,
+                updated_at=stamp,
+            )
+            .returning(shots.c.status)
+        ).scalar_one()
+
+    return UploadShotImageOutcome(
+        episode_id=episode_id,
+        shot_no=shot_no,
+        image_url=stored_url,
+        source=source,
+        width=width,
+        height=height,
+        content_type=content_type,
+        status=status,
+    )
+
+
 def _load_ref_image(
     storage: ObjectStorage,
     char: dict,
@@ -622,9 +869,12 @@ __all__ = [
     "IMAGE_ATTEMPTS",
     "MAX_UPLOAD_BYTES",
     "UploadRefOutcome",
+    "UploadShotImageOutcome",
     "character_ref_key",
     "generate_character_refs",
     "generate_episode_images",
+    "list_episode_cg_prompts",
     "shot_image_key",
     "upload_character_ref",
+    "upload_shot_image",
 ]

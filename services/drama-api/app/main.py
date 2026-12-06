@@ -16,6 +16,7 @@ from app.providers.asset_source import build_asset_source_registry
 from app.providers.final_review import GeminiFinalReviewer
 from app.providers.image import build_image_provider
 from app.providers.llm.deepseek import DeepSeekProvider
+from app.providers.llm.gemini import GeminiLLMProvider
 from app.providers.storage.s3 import S3Storage
 from app.providers.tts.mock import build_tts_provider
 from app.providers.video import build_video_provider
@@ -88,7 +89,7 @@ def create_app() -> FastAPI:
             app.state.call_logger = make_call_logger(engine)
             asset_sources = build_asset_source_registry()
             app.state.asset_sources = asset_sources
-            app.state.provider = DeepSeekProvider(
+            deepseek_provider = DeepSeekProvider(
                 api_key=settings.deepseek_api_key.get_secret_value()
                 if settings.deepseek_api_key
                 else None,
@@ -97,6 +98,42 @@ def create_app() -> FastAPI:
                 call_logger=app.state.call_logger,
                 usd_cny_rate=float(settings.usd_cny_rate),
             )
+            gemini_text_provider = (
+                GeminiLLMProvider(
+                    api_key=settings.gemini_api_key.get_secret_value(),
+                    base_url=settings.gemini_base_url,
+                    model=settings.gemini_text_model,
+                    call_logger=app.state.call_logger,
+                    usd_cny_rate=float(settings.usd_cny_rate),
+                )
+                if settings.gemini_api_key
+                else None
+            )
+
+            def _pick_llm(stage: str, choice: str):
+                if choice == "gemini":
+                    if gemini_text_provider is not None:
+                        return gemini_text_provider
+                    logger.warning(
+                        "%s_llm_provider=gemini requested without GEMINI_API_KEY; "
+                        "falling back to DeepSeek",
+                        stage,
+                    )
+                return deepseek_provider
+
+            outline_provider = _pick_llm("outline", settings.outline_llm_provider)
+            episode_provider = _pick_llm("episode", settings.episode_llm_provider)
+            storyboard_provider = _pick_llm("storyboard", settings.storyboard_llm_provider)
+            app.state.provider = deepseek_provider
+            app.state._initial_provider = deepseek_provider
+            app.state.outline_provider = outline_provider
+            app.state.episode_provider = episode_provider
+            app.state.storyboard_provider = storyboard_provider
+            app.state._initial_stage_providers = {
+                "outline_provider": outline_provider,
+                "episode_provider": episode_provider,
+                "storyboard_provider": storyboard_provider,
+            }
             app.state.tts = build_tts_provider(
                 settings.tts_provider,
                 gptsovits_base_url=settings.gptsovits_base_url,

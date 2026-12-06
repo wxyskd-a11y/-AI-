@@ -10,7 +10,7 @@
 
 ## 分层立绘分镜要求
 - 平均每镜头 4～6 秒，拆 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头；`shot_no` 从 1 连续编号。
-- **混合渲染规则**：普通镜头（`importance` 为 `low` / `mid`）一律填 `shot_type: "puppet"`（复用 PRTS 导入的场景背景与干员立绘差分合成，节省生图成本）；仅高潮/反转/名场面重点镜头（`importance: "high"`，全集最多 {{MAX_HIGH}} 镜）可选填 `shot_type: "full_image"` 交由 Gemini 参考角色立绘整图补画（或进一步升级动态视频），其余镜头保持 `"puppet"`。
+- **混合渲染规则**：普通镜头（`importance` 为 `low` / `mid`）一律填 `shot_type: "puppet"`（复用 PRTS 导入的场景背景与干员立绘差分合成，节省生图成本）；仅高潮/反转/名场面重点镜头（`importance: "high"`，全集最多 {{MAX_HIGH}} 镜）可选填 `shot_type: "full_image"` 交由外部 CG（如 ChatGPT Plus）或 Gemini 参考角色立绘整图补画（或进一步升级动态视频），其余镜头保持 `"puppet"`。
 - `background` 填简短稳定的场景背景 key（同场景多镜头复用同一个 key，如 `"罗德岛办公室"`、`"宿舍走廊"`，便于绑定 PRTS AVG 剧情背景）。
 - `layers` 是本镜出场的角色立绘数组（**每镜 1～3 人**），每项含：
   - `character`：角色名
@@ -20,7 +20,7 @@
   - `scale`：0.8～1.3（特写独镜可用 1.15～1.25）
   - `enter`：`none / slide_left / slide_right / rise`（新出场或突然凑近时用滑入/升起）
   - `anchor`：`auto`（或 `stand` / `flush`）
-- `dialogue` 每句含 `{speaker, text, emotion, expression}`，`expression` 取上面 9 类标准表情之一，单句不超过 18 字。
+- `dialogue` 每句含 `{speaker, text, emotion, expression}`，`expression` 取上面 9 类标准表情之一，单句不超过 18 字；**必须原样保留剧本台词中的关键梗句与专有名词，严禁改写、删减或替换成同义词**。
 - `transition_in` 取 `cut / fade_black / flash`（开场可用 `fade_black`，震惊/反转包袱可用 `flash`，日常对切用 `cut`）。
 - `overlay` 取 `halftone` 或 `none`（日常搞笑镜头推荐 `halftone` 半调网点边框）。
 - `sfx` 可选 0～2 个内置搞笑音效 key：`pop / boing / shock / sparkle / whoosh / bonk`（滑入配 `boing`，震惊配 `shock`，亮闪闪配 `sparkle`，吐槽配 `bonk`）。

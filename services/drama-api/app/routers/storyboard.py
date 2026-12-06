@@ -26,8 +26,16 @@ def _engine(request: Request):
     return request.app.state.engine
 
 
-def _provider(request: Request):
-    return request.app.state.provider
+def _storyboard_provider(request: Request):
+    state = request.app.state
+    base = state.provider
+    initial = getattr(state, "_initial_provider", None)
+    stage = getattr(state, "storyboard_provider", None)
+    if initial is not None and base is not initial:
+        initial_stages = getattr(state, "_initial_stage_providers", {})
+        if stage is None or stage is initial_stages.get("storyboard_provider"):
+            return base
+    return stage or base
 
 
 @router.post(
@@ -44,7 +52,7 @@ def _provider(request: Request):
 def split_storyboard(payload: EpisodeIdRequest, request: Request) -> StoryboardResponse:
     try:
         outcome = storyboard_service.split_storyboard(
-            _engine(request), _provider(request), payload.episode_id
+            _engine(request), _storyboard_provider(request), payload.episode_id
         )
     except NotFound as exc:
         raise HTTPException(
