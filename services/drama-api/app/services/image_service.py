@@ -390,9 +390,22 @@ def generate_episode_images(
         else_=shots.c.status,
     )
 
+    skipped_puppet_nos: list[int] = []
     for shot in targets:
         shot_no = shot["shot_no"]
         existing_url = shot.get("image_url")
+        if shot_nos is None and (shot.get("shot_type") or "full_image") == "puppet":
+            skipped_puppet_nos.append(shot_no)
+            results.append(
+                ShotImageItem(
+                    shot_no=shot_no,
+                    image_url=existing_url,
+                    ref_characters=[],
+                    status=shot["status"],
+                    source="skipped_puppet",
+                )
+            )
+            continue
         matched = match_shot_characters(shot, cast)
 
         if existing_url and not overwrite:
@@ -515,6 +528,13 @@ def generate_episode_images(
                 status=status,
                 source="generated",
             )
+        )
+
+    if skipped_puppet_nos:
+        warnings.append(
+            "混合模式已跳过分层立绘镜头（由 PRTS 立绘+背景合成）：第 "
+            + "、".join(str(n) for n in skipped_puppet_nos)
+            + " 镜"
         )
 
     return EpisodeImagesOutcome(

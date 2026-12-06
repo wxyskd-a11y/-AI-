@@ -169,6 +169,22 @@ def test_synthesize_dubs_every_shot_and_records_everything(engine, ready):
     assert outcome.total_chars == sum(call["prompt_tokens"] for call in tts_calls)
 
 
+def test_synthesize_only_retries_requested_shots(engine, ready):
+    _, episode_id = ready
+    target = next(row["shot_no"] for row in _shots(engine) if row["dialogue_json"])
+    result = voice_service.synthesize_episode(
+        engine,
+        MockTTSProvider(),
+        MemoryStorage(),
+        episode_id,
+        make_call_logger(engine),
+        shot_nos={target},
+    )
+    assert [shot.shot_no for shot in result.shots] == [target]
+    assert [row["shot_no"] for row in _shots(engine) if row["audio_url"]] == [target]
+    assert all(row["status"] == "pending" for row in _shots(engine) if row["shot_no"] != target)
+
+
 def test_synthesize_orders_narration_before_dialogue_and_keeps_timings_ascending(engine, ready):
     _, episode_id = ready
     with engine.begin() as connection:

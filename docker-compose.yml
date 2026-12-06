@@ -80,10 +80,16 @@ services:
       N8N_DIAGNOSTICS_ENABLED: "false"
       GENERIC_TIMEZONE: ${TZ:-Asia/Tokyo}
       TZ: ${TZ:-Asia/Tokyo}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # 允许 Code/HTTP 节点表达式读取 $env
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # 允许 Read/Write File 节点访问 /data
+      N8N_RESTRICT_FILE_ACCESS_TO: /data;/home/node/.n8n-files
     ports:
       - "127.0.0.1:${N8N_PORT:-5678}:5678"
     volumes:
       - n8n_data:/home/node/.n8n
+      - ./data:/data
     depends_on:
       drama-api:
         condition: service_healthy

@@ -9,11 +9,13 @@ Chinese) and normalise them to the canonical English values.
 from __future__ import annotations
 
 from enum import Enum
+from itertools import pairwise
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models.rig import PartMotion, PartName
 from app.project_config import (
     DEFAULT_DURATION_SEC,
     AspectRatio,
@@ -276,6 +278,16 @@ class CharacterLayer(BaseModel):
     enter: LayerEnter = "none"
     flip: bool = False
     anchor: LayerAnchor = "auto"
+    steady: bool = Field(default=False, strict=True)
+    use_rig: bool = Field(default=False, strict=True)
+    part_motion: dict[PartName, PartMotion] = Field(default_factory=dict, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_part_motion(self) -> CharacterLayer:
+        for part, keys in self.part_motion.items():
+            if any(a.time >= b.time for a, b in pairwise(keys)):
+                raise ValueError(f"部件 {part} 的关键帧时间必须严格递增")
+        return self
 
     @field_validator("anchor", mode="before")
     @classmethod
@@ -335,7 +347,10 @@ class OutlineRequest(BaseModel):
     target_duration_sec: int = Field(default=DEFAULT_DURATION_SEC, gt=0, strict=True)
     content_mode: ContentMode = "original"
     render_style: RenderStyle = "full_image"
-    output_resolution: OutputResolution = "720p"
+    output_resolution: OutputResolution = Field(
+        default_factory=lambda fields: "1080p" if fields["aspect_ratio"] == "16:9" else "720p",
+        description="默认 16:9 横屏为 1080p，9:16 竖屏为 720p，可显式指定。",
+    )
     script_format: ScriptFormat = "serial"
 
 

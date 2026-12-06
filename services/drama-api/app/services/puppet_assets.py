@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+from io import BytesIO
 from uuid import UUID, uuid4
 
+from PIL import Image
 from sqlalchemy import Engine, select, update
 
 from app.models.puppet import (
@@ -23,9 +25,11 @@ from app.models.puppet import (
     SpriteView,
     StyleRefUploadResponse,
 )
+from app.models.rig import MAX_RIG_BYTES, RigPartAsset, RigRead, RigUpload
 from app.models.script import Expression
 from app.models.tables import (
     assets,
+    character_rigs,
     character_sprites,
     characters,
     episodes,
@@ -61,6 +65,116 @@ def _decode_upload(
             f"声明的 content_type（{declared_content_type}）与实际图片格式（{content_type}）不一致"
         )
     return data, content_type, width, height, ext_for_content_type(content_type)
+
+
+def upload_character_rig(
+    engine: Engine,
+    storage: ObjectStorage,
+    character_id: UUID,
+    view: SpriteView,
+    payload: RigUpload,
+) -> RigRead:
+    with engine.connect() as connection:
+        project_id = connection.execute(
+            select(characters.c.project_id).where(characters.c.id == character_id)
+        ).scalar_one_or_none()
+    if project_id is None:
+        raise NotFound(f"角色不存在：{character_id}")
+
+    decoded: list[list[bytes]] = []
+    size: tuple[int, int] | None = None
+    for part in payload.parts:
+        images = [part.image_base64]
+        if part.mouth_open_image_base64 is not None:
+            images.append(part.mouth_open_image_base64)
+        buffers = []
+        for encoded in images:
+            data, _, width, height, _ = _decode_upload(encoded, "image/png")
+            if (size is not None and size != (width, height)) or max(width, height) > 2048:
+                raise ValueError("所有部件和嘴型 PNG 必须共用同一画布，最长边不能超过 2048 像素")
+            if max(width / height, height / width) > 4:
+                raise ValueError("部件画布的最长边不能超过最短边的四倍")
+            try:
+                with Image.open(BytesIO(data)) as image:
+                    alpha = image.convert("RGBA").getchannel("A")
+                    if alpha.getextrema()[0] == 255 or not alpha.getbbox():
+                        raise ValueError("部件 PNG 需要包含可见内容与透明区域")
+            except (OSError, Image.DecompressionBombError):
+                raise ValueError("部件 PNG 无法解码") from None
+            size = (width, height)
+            buffers.append(data)
+        decoded.append(buffers)
+    if sum(len(data) for buffers in decoded for data in buffers) > MAX_RIG_BYTES:
+        raise ValueError("部件和嘴型 PNG 总大小不能超过 12 MiB")
+    assert size is not None
+
+    parts = []
+    prefix = f"projects/{project_id}/characters/{character_id}/rigs/{view}"
+    for part, buffers in zip(payload.parts, decoded, strict=True):
+        urls = [
+            storage.put(f"{prefix}/{hashlib.sha256(data).hexdigest()}.png", data, "image/png")
+            for data in buffers
+        ]
+        parts.append(
+            RigPartAsset(
+                **part.model_dump(exclude={"image_base64", "mouth_open_image_base64"}),
+                url=urls[0],
+                mouth_open_url=urls[1] if len(urls) > 1 else None,
+            )
+        )
+    result = RigRead(
+        character_id=character_id, view=view, width=size[0], height=size[1], parts=parts
+    )
+    values = result.model_dump()
+    slot = (character_rigs.c.character_id == character_id, character_rigs.c.view == view)
+    with engine.begin() as connection:
+        owner = connection.execute(
+            select(characters.c.name).where(characters.c.id == character_id).with_for_update()
+        ).scalar_one_or_none()
+        if owner is None:
+            raise NotFound(f"角色不存在：{character_id}")
+        previous = connection.execute(
+            select(character_rigs.c.parts).where(*slot)
+        ).scalar_one_or_none()
+        if previous is not None:
+            removed = {part["name"] for part in previous} - {part.name for part in parts}
+            if removed:
+                layouts = connection.execute(
+                    select(shots.c.layers_json)
+                    .join(episodes, episodes.c.id == shots.c.episode_id)
+                    .where(episodes.c.project_id == project_id, shots.c.shot_type == "puppet")
+                ).scalars()
+                for layout in layouts:
+                    for layer in layout or []:
+                        if layer.get("character") == owner and layer.get("view", "front") == view:
+                            used = removed.intersection(layer.get("part_motion") or {})
+                            if used:
+                                raise ValueError(f"部件仍被镜头使用：{', '.join(sorted(used))}")
+
+            connection.execute(
+                update(character_rigs).where(*slot).values(**values, updated_at=utcnow())
+            )
+        else:
+            connection.execute(
+                character_rigs.insert().values(**values, project_id=project_id, updated_at=utcnow())
+            )
+    return result
+
+
+def get_character_rig(engine: Engine, character_id: UUID, view: SpriteView) -> RigRead:
+    with engine.connect() as connection:
+        row = (
+            connection.execute(
+                select(character_rigs).where(
+                    character_rigs.c.character_id == character_id, character_rigs.c.view == view
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+    if row is None:
+        raise NotFound(f"角色 {character_id} 尚未上传 {view} 部件")
+    return RigRead.model_validate(row)
 
 
 def sprite_object_key(
@@ -379,10 +493,10 @@ def update_shot_puppet_layout(
     engine: Engine, episode_id: UUID, shot_no: int, payload: ShotPuppetPatchRequest
 ) -> dict:
     with engine.begin() as connection:
-        ep = connection.execute(
-            select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
+        project_id = connection.execute(
+            select(episodes.c.project_id).where(episodes.c.id == episode_id).with_for_update()
         ).scalar_one_or_none()
-        if ep is None:
+        if project_id is None:
             raise NotFound(f"剧集不存在：{episode_id}")
         require_no_render(connection, episode_id)
         shot = (
@@ -404,6 +518,27 @@ def update_shot_puppet_layout(
             values["background_key"] = payload.background.strip() or None
         if payload.layers is not None:
             cleaned = _normalize_puppet_layers(payload.layers)
+            for layer in sorted(cleaned, key=lambda item: item.character):
+                if not (layer.use_rig or layer.part_motion):
+                    continue
+                character_id = connection.execute(
+                    select(characters.c.id)
+                    .where(
+                        characters.c.project_id == project_id, characters.c.name == layer.character
+                    )
+                    .with_for_update()
+                ).scalar_one_or_none()
+                parts = connection.execute(
+                    select(character_rigs.c.parts).where(
+                        character_rigs.c.character_id == character_id,
+                        character_rigs.c.view == layer.view,
+                    )
+                ).scalar_one_or_none()
+                if parts is None:
+                    raise ValueError(f"角色“{layer.character}”尚未上传 {layer.view} 部件")
+                unknown = layer.part_motion.keys() - {part["name"] for part in parts}
+                if unknown:
+                    raise ValueError(f"未知部件：{', '.join(sorted(unknown))}")
             values["layers_json"] = [layer.model_dump(mode="json") for layer in cleaned]
         if payload.transition_in is not None:
             values["transition_in"] = payload.transition_in

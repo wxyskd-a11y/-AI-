@@ -61,12 +61,21 @@ class RenderShot:
 
 
 @dataclass(frozen=True)
+class EditFile:
+    kind: str
+    path: Path
+    start_frame: int
+    frames: int
+
+
+@dataclass(frozen=True)
 class RenderedFiles:
     video: Path
     subtitle: Path
     subtitle_count: int
     video_shot_count: int = 0
     fallback_shot_nos: tuple[int, ...] = ()
+    edit_files: tuple[EditFile, ...] = ()
 
 
 def _clock(seconds: float, *, srt: bool) -> str:
@@ -324,6 +333,7 @@ def render_files(
     bgm_url: str | None = None,
     bgm_volume: float = 0.20,
     sfx_urls: dict[str, str] | None = None,
+    editing: bool = False,
 ) -> RenderedFiles:
     width, height = resolution_for(aspect, output_resolution)
     entries = ["ffconcat version 1.0"]
@@ -333,6 +343,7 @@ def render_files(
     frame = 0
     used_video = 0
     fallback: list[int] = []
+    edit_files: list[EditFile] = []
     deadline = time.monotonic() + MAX_RENDER_SECONDS
     with wave.open(str(directory / "timeline.wav"), "wb") as audio:
         audio.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
@@ -346,12 +357,20 @@ def render_files(
                 )
                 caps = ",ass=captions.ass"
             segment = f"segment-{index:04}.mp4"
+            visual = f"shot-{index:04}.mp4" if editing else segment
+            visual_caps = "" if editing else caps
             audio_data = read_asset(shot.audio_url) if shot.audio_url else None
             used_clip = False
             if shot.video_url:
                 try:
                     _encode_clip(
-                        directory, read_asset(shot.video_url), shot, width, height, caps, segment
+                        directory,
+                        read_asset(shot.video_url),
+                        shot,
+                        width,
+                        height,
+                        visual_caps,
+                        visual,
                     )
                     used_video += 1
                     used_clip = True
@@ -375,8 +394,8 @@ def render_files(
                         width,
                         height,
                         FPS,
-                        caps,
-                        segment,
+                        visual_caps,
+                        visual,
                         read_asset,
                         audio_bytes=audio_data,
                     )
@@ -385,8 +404,23 @@ def render_files(
                         raise RenderError("INVALID_RENDER_MEDIA")
                     inputs = image_input(directory, read_asset(shot.image_url))
                     vf = motion_filter(shot.motion, shot.frames, width, height)
-                    _encode_shot(directory, inputs, vf + caps, shot.frames, segment)
-            audio.writeframesraw(_pcm(directory, shot.frames * SAMPLES_PER_FRAME, audio_data))
+                    _encode_shot(directory, inputs, vf + visual_caps, shot.frames, visual)
+            if editing:
+                edit_files.append(EditFile("shot", directory / visual, frame, shot.frames))
+                if caps:
+                    _encode_shot(
+                        directory, ["-i", visual], "ass=captions.ass", shot.frames, segment
+                    )
+                else:
+                    segment = visual
+            pcm = _pcm(directory, shot.frames * SAMPLES_PER_FRAME, audio_data)
+            audio.writeframesraw(pcm)
+            if editing and audio_data is not None:
+                voice = directory / f"voice-{index:04}.wav"
+                with wave.open(str(voice), "wb") as track:
+                    track.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+                    track.writeframes(pcm)
+                edit_files.append(EditFile("voice", voice, frame, shot.frames))
             entries.extend((f"file {segment}", f"duration {shot.frames / FPS:.9f}"))
             offset = frame / FPS
             captions.extend(
@@ -413,6 +447,16 @@ def render_files(
     sfx_wav = build_sfx_track(
         directory, frame * SAMPLES_PER_FRAME, sfx_cues, sample_rate=SAMPLE_RATE
     )
+    if editing:
+        if bgm_bytes:
+            edit_files.append(
+                EditFile("bgm", write_edit_bgm(directory, bgm_bytes, bgm_volume, frame), 0, frame)
+            )
+        if sfx_wav:
+            sfx_path = directory / "sfx.wav"
+            if sfx_wav != sfx_path:
+                sfx_path.write_bytes(sfx_wav.read_bytes())
+            edit_files.append(EditFile("sfx", sfx_path, 0, frame))
     final_audio = mix_episode_audio(
         directory,
         directory / "timeline.wav",
@@ -452,7 +496,34 @@ def render_files(
     if not 0 < video.stat().st_size <= MAX_OUTPUT_BYTES:
         raise RenderError("RENDER_OUTPUT_TOO_LARGE")
     subtitle.write_text(make_srt(captions), encoding="utf-8")
-    return RenderedFiles(video, subtitle, len(captions), used_video, tuple(fallback))
+    return RenderedFiles(
+        video, subtitle, len(captions), used_video, tuple(fallback), tuple(edit_files)
+    )
+
+
+def write_edit_bgm(directory: Path, data: bytes, volume: float, frames: int) -> Path:
+    source = directory / "bgm-source.bin"
+    source.write_bytes(data)
+    run_ffmpeg(
+        directory,
+        "-stream_loop",
+        "-1",
+        "-i",
+        source.name,
+        "-vn",
+        "-ac",
+        "2",
+        "-ar",
+        str(SAMPLE_RATE),
+        "-af",
+        f"volume={volume:.4f}",
+        "-t",
+        f"{frames / FPS:.9f}",
+        "-c:a",
+        "pcm_s16le",
+        "bgm.wav",
+    )
+    return directory / "bgm.wav"
 
 
 def frame_count(seconds: float) -> int:

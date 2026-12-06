@@ -10,7 +10,8 @@
 
 ## 分层立绘分镜要求
 - 平均每镜头 4～6 秒，拆 {{SHOT_MIN}}～{{SHOT_MAX}} 个镜头；`shot_no` 从 1 连续编号。
-- `shot_type` 默认填 `"puppet"`（分层立绘合成）；`background` 填简短稳定的场景背景 key（同场景多镜头复用同一个 key，如 `"花园入口"`）。
+- **混合渲染规则**：普通镜头（`importance` 为 `low` / `mid`）一律填 `shot_type: "puppet"`（复用 PRTS 导入的场景背景与干员立绘差分合成，节省生图成本）；仅高潮/反转/名场面重点镜头（`importance: "high"`，全集最多 {{MAX_HIGH}} 镜）可选填 `shot_type: "full_image"` 交由 Gemini 参考角色立绘整图补画（或进一步升级动态视频），其余镜头保持 `"puppet"`。
+- `background` 填简短稳定的场景背景 key（同场景多镜头复用同一个 key，如 `"罗德岛办公室"`、`"宿舍走廊"`，便于绑定 PRTS AVG 剧情背景）。
 - `layers` 是本镜出场的角色立绘数组（**每镜 1～3 人**），每项含：
   - `character`：角色名
   - `position`：`left` / `center` / `right` / `fg_left` / `fg_right`（过肩镜头把前景角色放 `fg_left` 或 `fg_right` 且 `view="back"`）

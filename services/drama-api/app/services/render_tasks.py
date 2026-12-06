@@ -12,10 +12,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, Engine, select, update
 
-from app.models.render import RenderResult, RenderTaskResponse
-from app.models.script import expression_for
+from app.models.render import EditAsset, EditMode, RenderResult, RenderTaskResponse
+from app.models.rig import RigRead
+from app.models.script import CharacterLayer, expression_for
 from app.models.tables import (
     assets,
+    character_rigs,
     character_sprites,
     characters,
     episodes,
@@ -30,6 +32,7 @@ from app.models.tables import (
 from app.providers.storage.base import ObjectStorage, StorageError, parse_s3_url
 from app.providers.video.base import MAX_CLIP_BYTES
 from app.services.compositor import PuppetCue, PuppetLayerSpec, PuppetShotSpec
+from app.services.final_review import enqueue as enqueue_final_review
 from app.services.media_coordination import ACTIVE, EpisodeBusy, require_no_video, worker_lock
 from app.services.render_media import (
     FPS,
@@ -111,7 +114,17 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
     has_puppet = any((row.get("shot_type") or "full_image") == "puppet" for row in rows)
     bg_by_key: dict[str, str] = {}
     sprites_by_char_view: dict[tuple[UUID, str], dict[tuple[str, str], str]] = {}
+    rigs: dict[tuple[UUID, str], RigRead] = {}
     if has_puppet:
+        if any(
+            layer.get("use_rig") or layer.get("part_motion")
+            for row in rows
+            for layer in row.get("layers_json") or []
+        ):
+            for entry in connection.execute(
+                select(character_rigs).where(character_rigs.c.project_id == episode.project_id)
+            ).mappings():
+                rigs[(entry["character_id"], entry["view"])] = RigRead.model_validate(entry)
         for bg in (
             connection.execute(
                 select(scene_backgrounds.c.key, scene_backgrounds.c.url).where(
@@ -232,7 +245,19 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                 sprite_map = sprites_by_char_view.get((char_row["id"], view))
                 if not sprite_map and view == "back":
                     sprite_map = sprites_by_char_view.get((char_row["id"], "front"))
-                if not sprite_map:
+                rig = None
+                motion = {}
+                if raw_layer.get("use_rig") or raw_layer.get("part_motion"):
+                    rig = rigs.get((char_row["id"], view))
+                    if rig is None:
+                        raise ValueError(f"镜头 {number} 的角色“{char_name}”尚未上传 {view} 部件")
+                    motion = CharacterLayer.model_validate(raw_layer).part_motion
+                    unknown = motion.keys() - {part.name for part in rig.parts}
+                    if unknown:
+                        raise ValueError(
+                            f"镜头 {number} 引用了未知部件：{', '.join(sorted(unknown))}"
+                        )
+                elif not sprite_map:
                     raise ValueError(f"镜头 {number} 的角色“{char_name}”尚未上传立绘")
                 layer_specs.append(
                     PuppetLayerSpec(
@@ -243,8 +268,11 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
                         scale=float(raw_layer.get("scale") or 1.0),
                         enter=raw_layer.get("enter") or "none",
                         flip=bool(raw_layer.get("flip", False)),
-                        sprites=dict(sprite_map),
+                        sprites=dict(sprite_map or {}),
+                        rig=rig,
+                        part_motion=motion,
                         anchor=raw_layer.get("anchor") or "auto",
+                        steady=raw_layer.get("steady") is True,
                     )
                 )
             puppet_spec = PuppetShotSpec(
@@ -297,7 +325,7 @@ def _read_timeline(connection: Connection, episode_id: UUID) -> RenderInput:
     )
 
 
-def submit(engine: Engine, episode_id: UUID) -> RenderTaskResponse:
+def submit(engine: Engine, episode_id: UUID, edit_mode: EditMode = "direct") -> RenderTaskResponse:
     with engine.begin() as connection:
         episode = connection.execute(
             select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
@@ -314,6 +342,8 @@ def submit(engine: Engine, episode_id: UUID) -> RenderTaskResponse:
             .one_or_none()
         )
         if active is not None:
+            if active["edit_mode"] != edit_mode:
+                raise EpisodeBusy("当前渲染任务使用了另一种剪辑模式")
             return RenderTaskResponse.model_validate(active)
         require_no_video(connection, episode_id)
         for table in (voice_tasks, image_tasks):
@@ -335,6 +365,7 @@ def submit(engine: Engine, episode_id: UUID) -> RenderTaskResponse:
                     id=uuid4(),
                     episode_id=episode_id,
                     status="queued",
+                    edit_mode=edit_mode,
                     created_at=now,
                     updated_at=now,
                 )
@@ -364,10 +395,13 @@ class RenderWorker:
         engine: Engine,
         storage: ObjectStorage,
         renderer: Callable[..., RenderedFiles] = render_files,
+        *,
+        final_review_enabled: bool = False,
     ):
         self.engine = engine
         self.storage = storage
         self.renderer = renderer
+        self.final_review_enabled = final_review_enabled
 
     def _read_asset(self, url: str) -> bytes:
         try:
@@ -389,7 +423,9 @@ class RenderWorker:
             raise RenderError("INVALID_RENDER_MEDIA")
         return data
 
-    def _render(self, task_id: UUID, episode_id: UUID) -> tuple[RenderInput, RenderResult]:
+    def _render(
+        self, task_id: UUID, episode_id: UUID, editing: bool = False
+    ) -> tuple[RenderInput, RenderResult]:
         with self.engine.connect() as connection:
             source = _read_timeline(connection, episode_id)
         prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
@@ -409,10 +445,15 @@ class RenderWorker:
                     bgm_url=source.bgm_url,
                     bgm_volume=source.bgm_volume,
                     sfx_urls=source.sfx_urls,
+                    **({"editing": True} if editing else {}),
                 )
             else:
                 rendered = self.renderer(
-                    Path(workdir), source.timeline, source.aspect, self._read_asset
+                    Path(workdir),
+                    source.timeline,
+                    source.aspect,
+                    self._read_asset,
+                    **({"editing": True} if editing else {}),
                 )
             subtitle_url = self.storage.put(
                 f"{prefix}/episode.srt", rendered.subtitle.read_bytes(), "text/plain"
@@ -420,6 +461,7 @@ class RenderWorker:
             video_url = self.storage.put(
                 f"{prefix}/episode.mp4", rendered.video.read_bytes(), "video/mp4"
             )
+            edit_assets = upload_edit_assets(self.storage, prefix, rendered)
         width, height = resolution_for(source.aspect, source.output_resolution)
         return source, RenderResult(
             video_url=video_url,
@@ -432,6 +474,7 @@ class RenderWorker:
             subtitle_count=rendered.subtitle_count,
             video_shot_count=rendered.video_shot_count,
             fallback_shot_nos=list(rendered.fallback_shot_nos),
+            edit_assets=edit_assets,
         )
 
     def run_once(self) -> bool:
@@ -452,17 +495,18 @@ class RenderWorker:
                 ).scalar_one_or_none()
                 if task_id is None:
                     return False
-                episode_id = connection.execute(
+                claimed = connection.execute(
                     update(render_tasks)
                     .where(render_tasks.c.id == task_id)
                     .values(status="running", updated_at=utcnow())
-                    .returning(render_tasks.c.episode_id)
-                ).scalar_one_or_none()
-                if episode_id is None:
+                    .returning(render_tasks.c.episode_id, render_tasks.c.edit_mode)
+                ).one_or_none()
+                if claimed is None:
                     return True
+                episode_id, mode = claimed
             try:
-                source, result = self._render(task_id, episode_id)
-                self._publish(task_id, episode_id, source, result)
+                source, result = self._render(task_id, episode_id, mode == "capcut")
+                self._publish(task_id, episode_id, source, result, mode)
             except Exception as exc:
                 if isinstance(exc, RenderError):
                     code = exc.code
@@ -482,10 +526,17 @@ class RenderWorker:
             return True
 
     def _publish(
-        self, task_id: UUID, episode_id: UUID, source: RenderInput, result: RenderResult
+        self,
+        task_id: UUID,
+        episode_id: UUID,
+        source: RenderInput,
+        result: RenderResult,
+        edit_mode: EditMode = "direct",
     ) -> None:
         stamp = utcnow()
         result_data = result.model_dump(mode="json")
+        if self.final_review_enabled:
+            result_data["review_path"] = f"/final-review?render_task_id={task_id}"
         with self.engine.begin() as connection:
             episode = connection.execute(
                 select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
@@ -529,3 +580,21 @@ class RenderWorker:
                 .where(render_tasks.c.id == task_id)
                 .values(status="completed", result=result_data, updated_at=stamp)
             )
+            if self.final_review_enabled:
+                enqueue_final_review(connection, task_id, episode_id, editing=edit_mode == "capcut")
+
+
+def upload_edit_assets(
+    storage: ObjectStorage, prefix: str, rendered: RenderedFiles
+) -> list[EditAsset]:
+    result = []
+    for item in rendered.edit_files:
+        name = item.path.name
+        media_type = "video/mp4" if item.kind == "shot" else "audio/wav"
+        url = storage.put(f"{prefix}/edit/{name}", item.path.read_bytes(), media_type)
+        start = round(item.start_frame * 1_000_000 / FPS)
+        end = round((item.start_frame + item.frames) * 1_000_000 / FPS)
+        result.append(
+            EditAsset(kind=item.kind, name=name, url=url, start_us=start, duration_us=end - start)
+        )
+    return result

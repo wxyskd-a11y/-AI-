@@ -5,8 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.models.http import ErrorResponse
-from app.models.render import RenderTaskResponse
-from app.models.script import EpisodeIdRequest
+from app.models.render import RenderEpisodeRequest, RenderTaskResponse
 from app.services import render_tasks
 from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
@@ -20,9 +19,17 @@ router = APIRouter(tags=["render"])
     response_model=RenderTaskResponse,
     responses={code: {"model": ErrorResponse} for code in (400, 404, 409, 422)},
 )
-def submit(payload: EpisodeIdRequest, request: Request, response: Response) -> RenderTaskResponse:
+def submit(
+    payload: RenderEpisodeRequest, request: Request, response: Response
+) -> RenderTaskResponse:
+    settings = request.app.state.settings
+    mode = payload.edit_mode or ("capcut" if settings.capcut_default_edit else "direct")
+    if mode == "capcut" and not (settings.capcut_handoff_enabled and settings.final_review_enabled):
+        raise HTTPException(
+            409, detail={"code": "CAPCUT_EDIT_DISABLED", "message": "请启用 CapCut 交接和 AI 审查"}
+        )
     try:
-        task = render_tasks.submit(request.app.state.engine, payload.episode_id)
+        task = render_tasks.submit(request.app.state.engine, payload.episode_id, mode)
     except NotFound as exc:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": str(exc)}) from exc
     except EpisodeBusy as exc:

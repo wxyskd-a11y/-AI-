@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $input.first().json.body ?? {};\nif (body.upgrade_key_shots !== undefined && typeof body.upgrade_key_shots !== 'boolean') {\n  throw new Error('upgrade_key_shots 必须是布尔值');\n}\nconst upgrade_key_shots = body.upgrade_key_shots ?? false;\nif (body.episode_id !== undefined) {\n  if (typeof body.episode_id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.episode_id)) {\n    throw new Error('episode_id 必须是 UUID');\n  }\n  return [{ json: { mode: 'existing', episode_id: body.episode_id, upgrade_key_shots } }];\n}\nconst number = body.episode_no ?? 1;\nconst count = body.episode_count ?? 3;\nif (!Number.isInteger(number) || !Number.isInteger(count) || number < 1 || number > count) {\n  throw new Error('episode_no 必须在 1 和 episode_count 之间');\n}\nif (typeof body.genre !== 'string' || !body.genre.trim() || typeof body.premise !== 'string' || !body.premise.trim()) {\n  throw new Error('请提供 genre 和 premise，或提供已有分镜的 episode_id');\n}\nconst outline = {genre: body.genre, premise: body.premise, episode_count: count};\nfor (const key of ['title', 'style_notes', 'aspect_ratio', 'target_duration_sec', 'content_mode']) {\n  if (body[key] !== undefined) outline[key] = body[key];\n}\nreturn [{ json: { mode: 'new', number, outline, upgrade_key_shots } }];"
+        "jsCode": "const body = $input.first().json.body ?? {};\nif (body.upgrade_key_shots !== undefined && typeof body.upgrade_key_shots !== 'boolean') {\n  throw new Error('upgrade_key_shots 必须是布尔值');\n}\nconst edit_mode = body.edit_mode;\nif (edit_mode !== undefined && !['capcut','direct'].includes(edit_mode)) {\n  throw new Error('edit_mode 请选择 capcut 或 direct');\n}\nif (body.dova_bgm !== undefined && (!body.dova_bgm || typeof body.dova_bgm !== 'object' || Array.isArray(body.dova_bgm))) {\n  throw new Error('dova_bgm 必须包含 OpenTracks 曲目出处和下载的音频');\n}\nconst has_dova_bgm = body.dova_bgm !== undefined;\nconst upgrade_key_shots = body.upgrade_key_shots ?? false;\nif (body.episode_id !== undefined) {\n  if (typeof body.episode_id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.episode_id)) {\n    throw new Error('episode_id 必须是 UUID');\n  }\n  return [{ json: { mode: 'existing', episode_id: body.episode_id, upgrade_key_shots, edit_mode, has_dova_bgm } }];\n}\nconst number = body.episode_no ?? 1;\nconst count = body.episode_count ?? 3;\nif (!Number.isInteger(number) || !Number.isInteger(count) || number < 1 || number > count) {\n  throw new Error('episode_no 必须在 1 和 episode_count 之间');\n}\nif (typeof body.genre !== 'string' || !body.genre.trim() || typeof body.premise !== 'string' || !body.premise.trim()) {\n  throw new Error('请提供 genre 和 premise，或提供已有分镜的 episode_id');\n}\nconst outline = {genre: body.genre, premise: body.premise, episode_count: count, aspect_ratio: '16:9'};\nfor (const key of ['title', 'style_notes', 'aspect_ratio', 'target_duration_sec', 'content_mode']) {\n  if (body[key] !== undefined) outline[key] = body[key];\n}\nreturn [{ json: { mode: 'new', number, outline, upgrade_key_shots, edit_mode, has_dova_bgm } }];"
       },
       "id": "04c00000-0000-4000-8000-000000000002",
       "name": "验证输入",
@@ -216,7 +216,7 @@
         "url": "http://drama-api:8000/render/episode",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({episode_id: $('汇合剧集').first().json.episode_id}) }}",
+        "jsonBody": "={{ JSON.stringify({episode_id: $('汇合剧集').first().json.episode_id, edit_mode: $('验证输入').first().json.edit_mode}) }}",
         "options": {
           "timeout": 15000
         }
@@ -232,7 +232,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const task = $input.first().json;\nreturn [{ json: { episode_id: task.episode_id, task_id: task.task_id, ...task.result } }];"
+        "jsCode": "const task = $input.first().json;\nreturn [{ json: { episode_id: task.episode_id, task_id: task.task_id, edit_mode: task.edit_mode,\n  ...(task.edit_mode === 'capcut' ? { next_step: '在成片审核台完成 CapCut 精剪并提交导出的 MP4' } : {}),\n  ...task.result } }];"
       },
       "id": "04c00000-0000-4000-8000-000000000013",
       "name": "输出成片链接",
@@ -685,6 +685,58 @@
         -80
       ],
       "webhookId": "05c00000-0000-4001-8000-000000000099"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "04c00000-0000-4002-8000-000000000041",
+              "leftValue": "={{ $('验证输入').first().json.has_dova_bgm }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "04c00000-0000-4002-8000-000000000041",
+      "name": "有 DOVA-SYNDROME 配乐？",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6880,
+        -130
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'http://drama-api:8000/episodes/' + $('汇合剧集').first().json.episode_id + '/dova-bgm' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('提交一集').first().json.body.dova_bgm) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "04c00000-0000-4002-8000-000000000042",
+      "name": "接入 OpenTracks 曲目",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7020,
+        -300
+      ]
     }
   ],
   "connections": {
@@ -1042,7 +1094,7 @@
         ],
         [
           {
-            "node": "M4 提交整集渲染",
+            "node": "有 DOVA-SYNDROME 配乐？",
             "type": "main",
             "index": 0
           }
@@ -1086,7 +1138,7 @@
       "main": [
         [
           {
-            "node": "M4 提交整集渲染",
+            "node": "有 DOVA-SYNDROME 配乐？",
             "type": "main",
             "index": 0
           }
@@ -1105,6 +1157,35 @@
         [
           {
             "node": "查询视频升级",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "有 DOVA-SYNDROME 配乐？": {
+      "main": [
+        [
+          {
+            "node": "接入 OpenTracks 曲目",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "M4 提交整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "接入 OpenTracks 曲目": {
+      "main": [
+        [
+          {
+            "node": "M4 提交整集渲染",
             "type": "main",
             "index": 0
           }

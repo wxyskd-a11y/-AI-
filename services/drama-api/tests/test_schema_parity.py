@@ -72,6 +72,9 @@ def test_columns_match(table_name):
         "output_resolution",
         "script_format",
         "sfx_json",
+        "capcut_imported_at",
+        "edit_mode",
+        "edited_render_id",
     }
     assert extra <= allowed_extra
 

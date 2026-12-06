@@ -193,8 +193,115 @@ def test_compositor_primitives_and_expression_switch():
     assert frames[6].tobytes() != frames[15].tobytes()
 
 
+def test_steady_layer_keeps_its_entrance_and_stays_fixed_during_angry_dialogue():
+    store = {
+        "bg": _bg_png(320, 180, (40, 80, 50)),
+        "sprite": _rgba_png(120, 160, (240, 200, 80, 255)),
+    }
+    layer = PuppetLayerSpec(
+        character="陈",
+        position="left",
+        view="front",
+        default_expression="angry",
+        scale=1.0,
+        enter="slide_left",
+        flip=False,
+        sprites={("neutral", "base"): "sprite"},
+        steady=True,
+    )
+    spec = PuppetShotSpec(
+        background_url="bg",
+        layers=(layer,),
+        cues=(PuppetCue(start=0.5, end=0.8, speaker="陈", expression="angry"),),
+    )
+    frames = composite_frames(spec, 24, 320, 180, 24, store.__getitem__)
+    settled = frames[10].tobytes()
+    assert frames[0].tobytes() != settled
+    assert all(frame.tobytes() == settled for frame in frames[10:])
+
+
+def test_rig_mouth_open_only_during_its_own_voiced_frames():
+    from app.services.compositor import _rig_mouth_tracks
+
+    levels = [1900, 1800, 220, 90, 1700, 1650, 1900, 700, 85, 2200]
+    cues = (PuppetCue(0.1, 0.5, "陈", "neutral"), PuppetCue(0.5, 0.9, "星熊", "neutral"))
+    tracks = _rig_mouth_tracks(levels, cues, 10)
+    assert list(tracks["陈"]) == [0, 1, 1, 0, 1, 0, 0, 0, 0, 0]
+    assert list(tracks["星熊"]) == [0, 0, 0, 0, 0, 1, 1, 1, 0, 0]
+    assert not any(_rig_mouth_tracks([0.0] * 10, cues, 10)["陈"])
+
+
+def test_rig_lip_variant_changes_only_the_mouth():
+    from app.models.rig import RigPartAsset, RigRead
+    from app.services.rig_compositor import PreparedRig
+
+    store = {
+        "body": _rgba_png(160, 160, (90, 130, 180, 255)),
+        "closed": _rgba_png(160, 160, (100, 40, 60, 255)),
+        "open": _rgba_png(160, 160, (230, 120, 140, 255)),
+    }
+    rig = RigRead(
+        character_id=uuid4(),
+        view="front",
+        width=160,
+        height=160,
+        parts=[
+            RigPartAsset(name="body", url="body"),
+            RigPartAsset(name="mouth", parent="body", url="closed", mouth_open_url="open"),
+        ],
+    )
+    prepared = PreparedRig(rig, {}, 160, store.__getitem__, flip=False)
+    closed = prepared.frame(0)
+    assert closed.getpixel((80, 80)) == (100, 40, 60, 255)
+    assert prepared.frame(0, mouth_open=True).getpixel((80, 80)) == (230, 120, 140, 255)
+    assert prepared.frame(0).tobytes() == closed.tobytes()
+
+
+def test_rig_compositor_moves_children_and_keeps_other_parts_fixed():
+    from app.models.rig import PartKeyframe, RigPartAsset, RigRead
+    from app.services.rig_compositor import PreparedRig
+
+    size = (100, 100)
+    coordinates = {"body": (32, 48), "head": (28, 20), "eyes": (45, 25)}
+    colors = {"body": (40, 150, 80, 255), "head": (220, 180, 130, 255), "eyes": (20, 30, 60, 255)}
+    store = {}
+    for name, (x, y) in coordinates.items():
+        image = Image.new("RGBA", size)
+        ImageDraw.Draw(image).rectangle((x, y, x + 11, y + 10), fill=colors[name])
+        with io.BytesIO() as buffer:
+            image.save(buffer, format="PNG")
+            store[name] = buffer.getvalue()
+    rig = RigRead(
+        character_id=uuid4(),
+        view="front",
+        width=size[0],
+        height=size[1],
+        parts=[
+            RigPartAsset(name=name, url=name, parent="head" if name == "eyes" else None)
+            for name in coordinates
+        ],
+    )
+    motion = {
+        "head": [
+            PartKeyframe(time=0),
+            PartKeyframe(time=0.2, y=0.12),
+            PartKeyframe(time=0.4),
+        ]
+    }
+    rendered = PreparedRig(rig, motion, size[1], store.__getitem__, flip=False)
+    original = rendered.frame(0)
+    middle = rendered.frame(0.2)
+    assert middle.getpixel((34, 53)) == original.getpixel((34, 53)) == colors["body"]
+    assert original.getpixel((33, 23)) == colors["head"]
+    assert middle.getpixel((33, 23))[3] == 0
+    assert middle.getpixel((33, 35)) == colors["head"]
+    assert middle.getpixel((50, 40)) == colors["eyes"]
+    assert rendered.frame(0.4).tobytes() == original.tobytes()
+
+
+@pytest.mark.parametrize("rigged", [False, True])
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg")
-def test_puppet_http_assets_and_end_to_end_render(engine, configured_env, monkeypatch):
+def test_puppet_http_assets_and_end_to_end_render(engine, configured_env, monkeypatch, rigged):
     storage = MemoryStorage()
     project_id, episode_id = uuid4(), uuid4()
     ceobe_id, admin_id = uuid4(), uuid4()
@@ -387,6 +494,43 @@ def test_puppet_http_assets_and_end_to_end_render(engine, configured_env, monkey
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["transition_in"] == "flash"
+
+        if rigged:
+            rig_path = f"/characters/{ceobe_id}/rigs/front"
+            assert client.get(rig_path).status_code == 404
+            parts = [
+                {"name": "body", "image_base64": _b64(_rgba_png(100, 120, (200, 50, 60, 255)))},
+                {"name": "head", "image_base64": _b64(_rgba_png(100, 120, (50, 200, 60, 255)))},
+            ]
+            invalid_parent = [
+                {"name": "body", "parent": "body", "image_base64": parts[0]["image_base64"]}
+            ]
+            assert client.put(rig_path, json={"parts": invalid_parent}).status_code == 422
+            bad_size = [
+                parts[0],
+                {"name": "head", "image_base64": _b64(_rgba_png(100, 121, (50, 200, 60, 255)))},
+            ]
+            assert client.put(rig_path, json={"parts": bad_size}).status_code == 400
+            uploaded = client.put(rig_path, json={"parts": parts})
+            assert uploaded.status_code == 200, uploaded.text
+            assert uploaded.json() == client.get(rig_path).json()
+
+            layer = {
+                "character": "小刻",
+                "position": "right",
+                "steady": True,
+                "part_motion": {"absent": [{"time": 0}]},
+            }
+            layout_path = f"/episodes/{episode_id}/shots/1/puppet"
+            bad = client.patch(layout_path, json={"layers": [layer]})
+            assert bad.status_code == 400 and "absent" in bad.json()["error"]["message"]
+            layer["part_motion"] = {"head": [{"time": 0}, {"time": 0.35, "y": 0.05}, {"time": 0.7}]}
+            patched = client.patch(layout_path, json={"layers": [layer]})
+            assert patched.status_code == 200, patched.text
+            assert patched.json()["layers"][0]["part_motion"]["head"][1]["y"] == 0.05
+            removal = client.put(rig_path, json={"parts": parts[:1]})
+            assert removal.status_code == 400 and "head" in removal.json()["error"]["message"]
+            assert len(client.get(rig_path).json()["parts"]) == 2
 
         # Now submit and execute the real FFmpeg render.
         accepted = client.post("/render/episode", json={"episode_id": str(episode_id)})

@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_base_url: str = Field(default="https://generativelanguage.googleapis.com", min_length=1)
     gemini_image_model: str = Field(default="gemini-2.5-flash-image", min_length=1)
+    final_review_enabled: bool = False
+    capcut_handoff_enabled: bool = False
+    capcut_default_edit: bool = False
+    gemini_review_model: str = Field(
+        default="gemini-3.5-flash-lite", pattern=r"^gemini-[a-z0-9.-]+$"
+    )
     image_provider: str = Field(default="mock", min_length=1)
     tts_provider: str = Field(default="mock", min_length=1)
     gptsovits_base_url: str = Field(default="http://127.0.0.1:9880", min_length=1)

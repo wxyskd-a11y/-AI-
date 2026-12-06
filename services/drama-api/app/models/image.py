@@ -71,7 +71,7 @@ class ShotImageItem(BaseModel):
     height: int | None = None
     ref_characters: list[str] = Field(default_factory=list)
     status: str
-    source: Literal["existing", "generated", "failed"]
+    source: Literal["existing", "generated", "failed", "skipped_puppet"]
 
 
 class EpisodeImageResult(BaseModel):

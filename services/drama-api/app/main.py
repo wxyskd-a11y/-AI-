@@ -12,11 +12,16 @@ from starlette.exceptions import HTTPException
 from app.config import load_settings
 from app.database import create_engine_for, initialize_database, make_call_logger
 from app.models.http import ErrorDetail, ErrorResponse
+from app.providers.asset_source import build_asset_source_registry
+from app.providers.final_review import GeminiFinalReviewer
 from app.providers.image import build_image_provider
 from app.providers.llm.deepseek import DeepSeekProvider
 from app.providers.storage.s3 import S3Storage
 from app.providers.tts.mock import build_tts_provider
 from app.providers.video import build_video_provider
+from app.routers.asset_import import router as asset_import_router
+from app.routers.dova_bgm import router as dova_bgm_router
+from app.routers.final_review import router as final_review_router
 from app.routers.health import router as health_router
 from app.routers.image import router as image_router
 from app.routers.puppet import router as puppet_router
@@ -26,6 +31,7 @@ from app.routers.script import router as script_router
 from app.routers.storyboard import router as storyboard_router
 from app.routers.video import router as video_router
 from app.routers.voice import router as voice_router
+from app.services.final_review import FinalReviewWorker
 from app.services.image_tasks import ImageWorker
 from app.services.render_tasks import RenderWorker
 from app.services.sprite_cutout import RembgCliCutout
@@ -75,9 +81,13 @@ def create_app() -> FastAPI:
         tasks: list[asyncio.Task[None]] = []
         storage = None
         image_provider = None
+        reviewer = None
+        asset_sources = None
         try:
             app.state.engine = engine
             app.state.call_logger = make_call_logger(engine)
+            asset_sources = build_asset_source_registry()
+            app.state.asset_sources = asset_sources
             app.state.provider = DeepSeekProvider(
                 api_key=settings.deepseek_api_key.get_secret_value()
                 if settings.deepseek_api_key
@@ -116,6 +126,13 @@ def create_app() -> FastAPI:
                 model=settings.rembg_model,
                 timeout_sec=settings.rembg_timeout_sec,
             )
+            if settings.final_review_enabled:
+                reviewer = GeminiFinalReviewer(
+                    settings.gemini_base_url,
+                    settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None,
+                    settings.gemini_review_model,
+                    app.state.call_logger,
+                )
             if engine.dialect.name == "postgresql":
                 for worker in (
                     VoiceWorker(engine, app.state.tts, storage, app.state.call_logger),
@@ -123,14 +140,25 @@ def create_app() -> FastAPI:
                     SpriteWorker(
                         engine, image_provider, storage, app.state.call_logger, app.state.cutout
                     ),
-                    RenderWorker(engine, storage),
+                    RenderWorker(engine, storage, final_review_enabled=reviewer is not None),
                     VideoWorker(engine, storage, video_provider, app.state.call_logger),
                 ):
                     tasks.append(asyncio.create_task(run_worker(worker, stop)))
+                if reviewer is not None:
+                    tasks.append(
+                        asyncio.create_task(
+                            run_worker(FinalReviewWorker(engine, storage, reviewer), stop)
+                        )
+                    )
             yield
         finally:
             stop.set()
             await asyncio.gather(*tasks)
+            if reviewer is not None:
+                reviewer.close()
+            if asset_sources is not None:
+                for source_provider in asset_sources.values():
+                    source_provider.close()
             if image_provider is not None and hasattr(image_provider, "close"):
                 image_provider.close()
             if storage is not None and hasattr(storage, "close"):
@@ -162,7 +190,10 @@ def create_app() -> FastAPI:
     app.include_router(voice_router)
     app.include_router(image_router)
     app.include_router(puppet_router)
+    app.include_router(asset_import_router)
     app.include_router(render_router)
+    app.include_router(dova_bgm_router)
+    app.include_router(final_review_router)
     app.include_router(video_router)
     app.include_router(review_router)
     return app

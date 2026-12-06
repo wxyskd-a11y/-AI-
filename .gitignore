@@ -12,3 +12,4 @@ build/
 
 # Local smoke database written by scripts/smoke_m1.py when not using --pg.
 data/
+.codex-attachments/

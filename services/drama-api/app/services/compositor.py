@@ -8,11 +8,14 @@ import struct
 import subprocess
 import wave
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+
+from app.models.rig import PartKeyframe, RigRead
+from app.services.rig_compositor import PreparedRig
 
 ENTER_SEC = 0.35
 TRANSITION_SEC = 0.25
@@ -49,6 +52,9 @@ class PuppetLayerSpec:
     sprites: dict[tuple[str, str], str]
     #: ``"auto"``: wide waist-up sprites flush to bottom edge; tall standing sprites rest on floor.
     anchor: str = "auto"
+    steady: bool = False
+    rig: RigRead | None = None
+    part_motion: dict[str, list[PartKeyframe]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -213,6 +219,25 @@ def _active_expression(
     return chosen, speaking
 
 
+def _rig_mouth_tracks(
+    levels: list[float], cues: tuple[PuppetCue, ...], fps: int
+) -> dict[str, bytearray]:
+    tracks: dict[str, bytearray] = {}
+    for cue in cues:
+        start = max(0, math.ceil(cue.start * fps))
+        end = min(len(levels), math.ceil(cue.end * fps))
+        if start >= end:
+            continue
+        ordered = sorted(levels[start:end])
+        threshold = max(280.0, ordered[int((len(ordered) - 1) * 0.9)] * 0.16)
+        track = tracks.setdefault(cue.speaker, bytearray(len(levels)))
+        opened = False
+        for index in range(start, end):
+            opened = levels[index] >= threshold * (0.57 if opened else 1)
+            track[index] = opened
+    return tracks
+
+
 def iter_composite_frames(
     spec: PuppetShotSpec,
     frames: int,
@@ -235,9 +260,15 @@ def iter_composite_frames(
         key=lambda pair: (_SLOT_LAYOUT.get(pair[1].position, (0.5, 0.99, 0.70, 0))[3], pair[0]),
     )
     sprite_cache: dict[tuple[int, str], Image.Image] = {}
+    rig_cache: dict[int, PreparedRig] = {}
     for layer_idx, layer in ordered_layers:
         _, _, base_h_ratio, _ = _SLOT_LAYOUT.get(layer.position, (0.5, 0.99, 0.70, 0))
         target_h = max(32, round(height * base_h_ratio * layer.scale))
+        if layer.rig:
+            rig_cache[layer_idx] = PreparedRig(
+                layer.rig, layer.part_motion, target_h, read_asset, flip=layer.flip
+            )
+            continue
         for url in set(layer.sprites.values()):
             sprite_cache[(layer_idx, url)] = _load_sprite(
                 read_asset(url), target_h, flip=layer.flip
@@ -245,6 +276,7 @@ def iter_composite_frames(
 
     black = Image.new("RGBA", (width, height), (0, 0, 0, 255))
     white = Image.new("RGBA", (width, height), (255, 255, 255, 255))
+    rig_mouth_tracks = _rig_mouth_tracks(rms_levels, spec.cues, fps) if rig_cache else {}
 
     for frame_idx in range(frames):
         t = frame_idx / fps
@@ -273,10 +305,14 @@ def iter_composite_frames(
                     ) in layer.sprites:
                         variant = "eyes_closed"
 
-            url = _resolve_sprite_url(layer.sprites, expr, variant)
-            if url is None:
-                continue
-            sprite = sprite_cache[(layer_idx, url)]
+            if layer_idx in rig_cache:
+                track = rig_mouth_tracks.get(layer.character)
+                sprite = rig_cache[layer_idx].frame(t, mouth_open=bool(track and track[frame_idx]))
+            else:
+                url = _resolve_sprite_url(layer.sprites, expr, variant)
+                if url is None:
+                    continue
+                sprite = sprite_cache[(layer_idx, url)]
 
             x_ratio, y_ratio, _, _ = _SLOT_LAYOUT.get(layer.position, (0.5, 0.99, 0.70, 0))
             cx = x_ratio * width
@@ -288,15 +324,15 @@ def iter_composite_frames(
                     y_ratio = 0.97
             bottom_y = y_ratio * height
 
-            # Idle breathing anchored at bottom edge.
-            phase = layer_idx * 1.7
-            breath = 1.0 + 0.015 * math.sin(2.0 * math.pi * t / 2.6 + phase)
-            spr_w, spr_h = sprite.size
-            scaled_h = max(1, round(spr_h * breath))
-            if scaled_h != spr_h:
-                drawn = sprite.resize((spr_w, scaled_h), Image.Resampling.BILINEAR)
-            else:
-                drawn = sprite
+            drawn = sprite
+            if not layer.steady:
+                # Idle breathing anchored at the bottom edge.
+                phase = layer_idx * 1.7
+                breath = 1.0 + 0.015 * math.sin(2.0 * math.pi * t / 2.6 + phase)
+                spr_w, spr_h = sprite.size
+                scaled_h = max(1, round(spr_h * breath))
+                if scaled_h != spr_h:
+                    drawn = sprite.resize((spr_w, scaled_h), Image.Resampling.BILINEAR)
 
             # Entrance slide/rise with overshoot.
             if layer.enter != "none" and t < ENTER_SEC:
@@ -308,14 +344,12 @@ def iter_composite_frames(
                 elif layer.enter == "rise":
                     bottom_y += (1.0 - progress) * (0.38 * height)
 
-            # Active speaker lively bounce.
-            if speaking:
-                bottom_y -= abs(math.sin(2.0 * math.pi * t * 3.2)) * (0.012 * height)
-
-            # Panic/angry micro-shake.
-            if expr in ("panic", "angry"):
-                cx += math.sin(frame_idx * 1.9 + layer_idx) * (0.008 * width)
-                bottom_y += math.cos(frame_idx * 2.3 + layer_idx) * (0.004 * height)
+            if not layer.steady:
+                if speaking:
+                    bottom_y -= abs(math.sin(2.0 * math.pi * t * 3.2)) * (0.012 * height)
+                if expr in ("panic", "angry"):
+                    cx += math.sin(frame_idx * 1.9 + layer_idx) * (0.008 * width)
+                    bottom_y += math.cos(frame_idx * 2.3 + layer_idx) * (0.004 * height)
 
             paste_x = round(cx - drawn.width / 2)
             paste_y = round(bottom_y - drawn.height)

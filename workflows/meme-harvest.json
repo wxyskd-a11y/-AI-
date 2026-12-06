@@ -1,0 +1,325 @@
+[
+  {
+    "name": "梗库-自动抓热点补库",
+    "nodes": [
+      {
+        "parameters": {},
+        "id": "a1000000-0000-4000-8000-000000000001",
+        "name": "Manual Trigger",
+        "type": "n8n-nodes-base.manualTrigger",
+        "typeVersion": 1,
+        "position": [
+          -40,
+          300
+        ]
+      },
+      {
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "days",
+                "daysInterval": 1,
+                "triggerAtHour": 9,
+                "triggerAtMinute": 0
+              }
+            ]
+          }
+        },
+        "id": "a1000000-0000-4000-8000-00000000000a",
+        "name": "Schedule Trigger",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.2,
+        "position": [
+          -40,
+          480
+        ]
+      },
+      {
+        "parameters": {
+          "method": "GET",
+          "url": "https://api.bilibili.com/x/web-interface/popular?ps=30&pn=1",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "User-Agent",
+                "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+              },
+              {
+                "name": "Referer",
+                "value": "https://www.bilibili.com/"
+              },
+              {
+                "name": "Accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 15000,
+            "response": {
+              "response": {
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "a1000000-0000-4000-8000-000000000002",
+        "name": "Fetch Bilibili Hot",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          180,
+          300
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 2000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "// 节点：Slim Data\n// 输入：B站热门接口 https://api.bilibili.com/x/web-interface/popular 的原始响应\n// 输出：一条 item，items 为精简后的 [{title, desc, bvid, owner}]\n// 说明：接口被风控（code !== 0）或返回空时走兜底样例，保证整条链路能跑通\n\nconst res = $input.first()?.json || {};\nconst code = typeof res.code === 'number' ? res.code : 0;\nconst list = Array.isArray(res?.data?.list) ? res.data.list : [];\n\nif (code !== 0 || list.length === 0) {\n  return [{\n    json: {\n      source: 'fallback',\n      ok: false,\n      bili_code: code,\n      bili_msg: res.message || res.msg || 'no data',\n      count: 2,\n      items: [\n        { title: '年轻人开始流行“已读乱回”', desc: '用无厘头回答打断对方的严肃提问，主打一个不接招。', bvid: '', owner: '' },\n        { title: '打工人集体“祛班味”', desc: '下班立刻换装洗脸，把上班的那套人格当场卸载。', bvid: '', owner: '' },\n      ],\n    },\n  }];\n}\n\nconst items = list\n  .slice(0, 30)\n  .map((v) => ({\n    title: String(v.title || '').replace(/\\s+/g, ' ').trim().slice(0, 80),\n    desc: String(v.desc || '').replace(/\\s+/g, ' ').trim().slice(0, 120),\n    bvid: v.bvid || '',\n    owner: v?.owner?.name || '',\n  }))\n  .filter((v) => v.title);\n\nreturn [{ json: { source: 'bilibili', ok: true, count: items.length, items } }];\n",
+          "mode": "runOnceForAllItems"
+        },
+        "id": "a1000000-0000-4000-8000-000000000003",
+        "name": "Slim Data",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          400,
+          300
+        ]
+      },
+      {
+        "parameters": {
+          "jsCode": "// 节点：Build Request\n// 输入：Slim Data 输出的 { items: [...] }\n// 输出：{ body } —— 已 stringify 的 DeepSeek 请求体，直接给 HTTP Request 的 jsonBody 用\n// 说明：只挑“能在 15 秒竖屏短剧里演出来”的梗，要求返回严格 JSON\n\nconst hot = $input.first()?.json || {};\nconst items = Array.isArray(hot.items) ? hot.items : [];\n\nconst systemPrompt = `你是竖屏短剧编剧团队的梗库编辑。你的任务是从热门内容里提炼“可演、可反转、可当台词”的梗，而不是复述新闻。\n\n筛选标准（必须同时满足）：\n1. 有画面感：能用 1~2 个具体动作演出来，而不是抽象概念；\n2. 有反差：和观众预期相反，或前后判若两人；\n3. 能当台词：能直接塞进人物嘴里，不能是解释性描述；\n4. 不碰低俗、擦边、迷信、地域攻击、真实人物指名道姓。\n\n输出要求：\n- 只输出 JSON，形如 {\"memes\":[{\"name\":\"...\",\"tags\":[\"...\"],\"meaning\":\"...\",\"template\":\"...\",\"usage_tip\":\"...\"}]}\n- 1~3 条，宁少勿滥；\n- name 是梗的名字，4~8 字；\n- meaning 一句话说清这个梗在表达什么（不超过 40 字）；\n- template 是这个梗最典型的一句口头禅或句式，要口语化，能直接当台词；\n- usage_tip 说清在剧情里怎么用（铺垫什么、在哪句反转、镜头怎么给），不超过 60 字；\n- 不要输出已经烂大街的梗，也不要编造数据或引用具体账号。`;\n\nconst userPrompt = `下面是今天的 B 站热榜标题与简介（共 ${items.length} 条），请按标准提炼可用的短剧梗，严格返回 JSON：\\n` +\n  JSON.stringify(items, null, 1);\n\nconst body = {\n  model: 'deepseek-chat',\n  temperature: 0.5,\n  response_format: { type: 'json_object' },\n  messages: [\n    { role: 'system', content: systemPrompt },\n    { role: 'user', content: userPrompt },\n  ],\n};\n\nreturn [{ json: { body: JSON.stringify(body) } }];\n",
+          "mode": "runOnceForAllItems"
+        },
+        "id": "a1000000-0000-4000-8000-000000000004",
+        "name": "Build Request",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          620,
+          300
+        ]
+      },
+      {
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.deepseek.com/chat/completions",
+          "sendHeaders": true,
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "Authorization",
+                "value": "=Bearer {{ $env.DEEPSEEK_API_KEY }}"
+              },
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "sendBody": true,
+          "specifyBody": "json",
+          "jsonBody": "={{ $json.body }}",
+          "options": {
+            "timeout": 120000,
+            "response": {
+              "response": {
+                "neverError": true
+              }
+            }
+          }
+        },
+        "id": "a1000000-0000-4000-8000-000000000005",
+        "name": "DeepSeek Filter",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.2,
+        "position": [
+          840,
+          300
+        ],
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 3000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "// 节点：Parse Memes\n// 输入：DeepSeek /chat/completions 响应\n// 输出：{ ok, count, memes } —— 已规范化、status=pending 的候选梗\n// 说明：容忍 ```json 包裹、前后废话、单对象或数组\n\nconst raw = $input.first()?.json || {};\nlet content = raw?.choices?.[0]?.message?.content;\n\nif (typeof content !== 'string' || !content.trim()) {\n  return [{\n    json: {\n      ok: false,\n      error: 'empty completion',\n      upstream: JSON.stringify(raw).slice(0, 400),\n      memes: [],\n    },\n  }];\n}\n\ncontent = content\n  .trim()\n  .replace(/^```(?:json)?\\s*/i, '')\n  .replace(/```\\s*$/, '')\n  .trim();\n\nlet parsed = null;\ntry {\n  parsed = JSON.parse(content);\n} catch (e) {\n  const m = content.match(/\\{[\\s\\S]*\\}|\\[[\\s\\S]*\\]/);\n  if (m) {\n    try { parsed = JSON.parse(m[0]); } catch (e2) { parsed = null; }\n  }\n}\n\nif (!parsed) {\n  return [{ json: { ok: false, error: 'bad json', raw: content.slice(0, 400), memes: [] } }];\n}\n\nconst arr = Array.isArray(parsed)\n  ? parsed\n  : (parsed.memes || parsed.items || parsed.data || []);\n\nconst today = new Date().toISOString().slice(0, 10);\n\nconst memes = arr\n  .map((x) => ({\n    name: String(x?.name || '').trim().slice(0, 16),\n    tags: Array.isArray(x?.tags) ? x.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 4) : [],\n    meaning: String(x?.meaning || '').trim().slice(0, 80),\n    template: String(x?.template || '').trim().slice(0, 120),\n    usage_tip: String(x?.usage_tip ?? x?.usageTip ?? '').trim().slice(0, 120),\n    status: 'pending',\n    use_count: 0,\n    source: 'bilibili-hot',\n    created_at: today,\n  }))\n  .filter((x) => x.name && x.template);\n\nreturn [{ json: { ok: true, count: memes.length, memes } }];\n",
+          "mode": "runOnceForAllItems"
+        },
+        "id": "a1000000-0000-4000-8000-000000000006",
+        "name": "Parse Memes",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1060,
+          300
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "read",
+          "fileSelector": "/data/memes.json",
+          "options": {}
+        },
+        "id": "a1000000-0000-4000-8000-000000000007",
+        "name": "Read Library",
+        "type": "n8n-nodes-base.readWriteFile",
+        "typeVersion": 1,
+        "position": [
+          1280,
+          300
+        ],
+        "onError": "continueRegularOutput"
+      },
+      {
+        "parameters": {
+          "jsCode": "// 节点：Merge Dedup\n// 输入：Read Library 读到的 memes.json（binary，可能不存在/为空/流控失败）\n// 依赖：$('Parse Memes') 的新梗\n// 输出：一条 item，data = 合并后的 JSON 字符串（交给 Write Library 的 dataPropertyName=data）\n\n// ---- 1. 读旧库（容错：文件缺失、为空、JSON 损坏都当空库）----\nlet old = [];\ntry {\n  const inputs = $input.all();\n  const hasBin = inputs.length > 0 && inputs[0].binary && inputs[0].binary.data;\n  if (hasBin && this.helpers && typeof this.helpers.getBinaryDataBuffer === 'function') {\n    const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n    const txt = buf.toString('utf8').trim();\n    if (txt) {\n      const parsed = JSON.parse(txt);\n      if (Array.isArray(parsed)) old = parsed;\n      else if (Array.isArray(parsed?.memes)) old = parsed.memes;\n    }\n  }\n} catch (e) {\n  old = [];\n}\nif (!Array.isArray(old)) old = [];\n\n// ---- 2. 新梗 ----\nlet fresh = [];\ntry {\n  fresh = $('Parse Memes').first().json.memes || [];\n} catch (e) {\n  fresh = [];\n}\n\n// ---- 3. 去重键：归一化后比 name 和 template ----\nconst norm = (s) => String(s || '').replace(/[\\s\\p{P}\\p{S}]+/gu, '').toLowerCase();\nconst existingName = new Set();\nconst existingTpl = new Set();\n\nfor (const m of old) {\n  const n = norm(m?.name);\n  const t = norm(m?.template);\n  if (n) existingName.add(n);\n  if (t) existingTpl.add(t);\n}\n\n// ---- 4. id 续号 ----\nlet maxNum = old.reduce((mx, m) => {\n  const n = parseInt(String(m?.id || '').replace(/\\D/g, ''), 10);\n  return Number.isFinite(n) && n > mx ? n : mx;\n}, 0);\n\n// ---- 5. 合并 ----\nconst added = [];\nconst skipped = [];\n\nfor (const m of fresh) {\n  const n = norm(m.name);\n  const t = norm(m.template);\n\n  const dup =\n    (n && existingName.has(n)) ||\n    (t && existingTpl.has(t)) ||\n    old.some((o) => {\n      const ot = norm(o?.template);\n      if (!ot || !t) return false;\n      return ot.includes(t) || t.includes(ot);\n    });\n\n  if (dup) {\n    skipped.push(m.name);\n    continue;\n  }\n\n  maxNum += 1;\n  const item = { id: 'm' + String(maxNum).padStart(3, '0'), ...m };\n  old.push(item);\n  added.push(item);\n  if (n) existingName.add(n);\n  if (t) existingTpl.add(t);\n}\n\n// ---- 6. 按 id 排序后写出（json 摘要 + binary 文件，供 Write Library 用）----\nconst merged = old.slice().sort((a, b) => String(a.id).localeCompare(String(b.id)));\nconst text = JSON.stringify(merged, null, 2) + '\\n';\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(text, 'utf8'), 'memes.json', 'application/json');\n\nreturn [{\n  json: {\n    ok: true,\n    total: merged.length,\n    added: added.length,\n    skipped,\n    added_ids: added.map((m) => m.id),\n    bytes: Buffer.byteLength(text, 'utf8'),\n  },\n  binary: { data: bin },\n}];\n",
+          "mode": "runOnceForAllItems"
+        },
+        "id": "a1000000-0000-4000-8000-000000000008",
+        "name": "Merge Dedup",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1500,
+          300
+        ]
+      },
+      {
+        "parameters": {
+          "operation": "write",
+          "fileName": "/data/memes.json",
+          "dataPropertyName": "data",
+          "options": {}
+        },
+        "id": "a1000000-0000-4000-8000-000000000009",
+        "name": "Write Library",
+        "type": "n8n-nodes-base.readWriteFile",
+        "typeVersion": 1,
+        "position": [
+          1720,
+          300
+        ],
+        "onError": "continueRegularOutput"
+      }
+    ],
+    "connections": {
+      "Manual Trigger": {
+        "main": [
+          [
+            {
+              "node": "Fetch Bilibili Hot",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Bilibili Hot": {
+        "main": [
+          [
+            {
+              "node": "Slim Data",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Slim Data": {
+        "main": [
+          [
+            {
+              "node": "Build Request",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Build Request": {
+        "main": [
+          [
+            {
+              "node": "DeepSeek Filter",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "DeepSeek Filter": {
+        "main": [
+          [
+            {
+              "node": "Parse Memes",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Parse Memes": {
+        "main": [
+          [
+            {
+              "node": "Read Library",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Read Library": {
+        "main": [
+          [
+            {
+              "node": "Merge Dedup",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Merge Dedup": {
+        "main": [
+          [
+            {
+              "node": "Write Library",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Schedule Trigger": {
+        "main": [
+          [
+            {
+              "node": "Fetch Bilibili Hot",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "active": false,
+    "settings": {
+      "executionOrder": "v1",
+      "saveManualExecutions": true
+    },
+    "pinData": {},
+    "meta": {
+      "templateCredsSetupCompleted": false
+    },
+    "tags": []
+  }
+]

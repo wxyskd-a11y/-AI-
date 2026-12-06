@@ -421,7 +421,7 @@ FFmpeg 运镜、字幕烧录、单集成片导出、AI 视频生成与预算硬�
 ## 范围与默认值
 
 以已生成的 M1 分镜、M2 WAV 和句级时间轴、M3 图片为输入。输出一集 MP4 和独立 SRT。
-画幅沿用项目配置，16:9 为 1280×720，9:16 为 720×1280，24 fps，H.264 视频和 48 kHz 单声道 AAC。
+新建项目默认采用 16:9、1920×1080。显式 9:16 项目默认 720×1280，两种画幅均接受显式清晰度。渲染以项目存储的画幅和清晰度为准，使用 24 fps H.264 视频和 48 kHz 单声道 AAC。
 所有镜头使用静图，支持 M1 的八种 `motion_preset`。标为 AI 视频的镜头也使用静图运镜。
 不接入真实 AI 视频、背景音乐、音效或发布功能。实际片长取镜头时长之和，不强行拉伸到 M1 目标片长。
 
@@ -585,11 +585,34 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 | `GET /projects/{project_id}/backgrounds` | 列出项目已上传背景板 |
 | `PATCH /episodes/{episode_id}/shots/{shot_no}/puppet` | 调整单镜分层排布（渲染进行中返回 409） |
 
+分层字段 `layers[].steady` 默认为 `false`。设为 `true` 时，该层入场结束后保持位置和尺寸固定。表情、口型和眨眼仍按时间轴切换。
+
 ## 合成与渲染
 
 - `render_tasks._read_timeline` 识别 `shot_type="puppet"` 镜头：不再要求 `shots.image_url`，改为校验背景板与出场角色立绘存在，并结合 M2 `assets.meta_json.segments` 生成句级 `PuppetCue` 与带说话人颜色的 `Caption`。
 - `compositor.encode_puppet_segment` 逐帧合成 RGBA 画面（入场 `ease_out_back` 滑入/升起、待机呼吸、说话弹跳、WAV RMS 驱动 `mouth_open` 口型、周期眨眼、`panic`/`angry` 抖动、角落半调网点、`fade_black`/`flash` 淡入），通过 `pipe:0` 直接流式送入 FFmpeg 编码 H.264，复用 M4 字幕烧录与音频拼接。
 - `render_media.make_ass` 为带 `color` 的字幕自动生成加粗加厚描边的独立 ASS Style（`#RRGGBB` 转为 `&H00BBGGRR`）。
+
+---
+
+## 角色部件分层
+
+`0011_character_rigs.sql` 按角色与视角保存共用画布尺寸和部件描述。PNG 用内容摘要命名后写入 MinIO，数据库记录图片 URL、绘制顺序、父部件和变换中心。
+
+| 接口 | 用途 |
+| --- | --- |
+| `PUT /characters/{character_id}/rigs/{view}` | 批量上传部件 PNG，`view` 为 `front` 或 `back` |
+| `GET /characters/{character_id}/rigs/{view}` | 查询部件和画布，尚未上传返回 404 |
+| `PATCH /episodes/{episode_id}/shots/{shot_no}/puppet` | 在角色图层内设置 `use_rig`、`part_motion` |
+| `POST /render/episode` | 提交既有异步渲染队列 |
+
+部件可选 `mouth_open_image_base64`，与闭嘴图共用尺寸和枢轴。上传校验尺寸与透明度，记录两个对象 URL。
+渲染用带说话人标记的配音起止时间及逐帧 RMS 识别有声段，使用不同的开口和闭合阈值。
+部件关键帧继续生效，嘴型换图时子部件继承头部变换。
+
+同一视角允许 1 至 8 个部件，PNG 共用画布，最长边 2048 像素，总大小上限 12 MiB。数组按从后往前绘制，`pivot_x` 和 `pivot_y` 取画布的 0 到 1，父部件可以在任意绘制位置。部件尺寸不一致返回 400，父链循环和重复部件名返回 422。镜头引用未知部件时返回 400。仍被镜头关键帧引用的部件须先更新镜头再移除。
+
+`part_motion` 的键为部件名，值为按时间严格递增的关键帧数组。时间以秒为单位，`x` 和 `y` 为画布宽高比例，正 `rotation` 为顺时针角度，`scale_x` 和 `scale_y` 默认为 1。关键帧之间做缓入缓出插值，子部件继承父部件的变换。使用 `steady: true` 可让角色外层保持稳定，部件继续按关键帧播放。只设置 `use_rig: true` 可以渲染静止的多部件角色。
 
 ---
 
@@ -620,3 +643,30 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 - **GPT-SoVITS WebAPI v2 适配器（`app/providers/tts/gptsovits.py`）**：`TTS_PROVIDER=gptsovits` 对接本地 `api_v2.py`（`POST /tts` + 可选 `/set_gpt_weights` & `/set_sovits_weights`），从 `GPTSOVITS_VOICES_JSON`（文件路径或内联 JSON，模板见 `gptsovits_voices.example.json`）读取各角色参考音频与语种配置，并将输出音频标准化为 16-bit 24 kHz 单声道 WAV 无缝接入 M2/M4/M7 时间轴。
 
 
+
+## 成片 AI 审查与人工签审
+
+- 启用 `FINAL_REVIEW_ENABLED` 后，渲染 worker 在确认 MP4 与 SRT 已上传的同一个数据库事务中创建审查任务。任务以渲染 ID 为主键，报告、失败码和人工意见单独持久化；视频仍从 MinIO 读取。
+- AI 使用 Gemini 视频理解与结构化输出，检查画面、对白、字幕、节奏和连续性。任务由后台 worker 运行；返回格式异常时最多重试两次，每次调用记录 token。大文件采用 FFmpeg 压缩副本，视频和字幕摘录会发送到 Gemini。
+- 有合格的 AI 报告才进入 `awaiting_human`。人工可选择 `approved` 或 `changes_requested`；退回必填原因。人工决定仅适用于最新且已完成的渲染版本，旧版本、排队中和 AI 失败的任务不接受签审。
+- `GET /final-review` 提供审核台，`GET /final-review/jobs/{render_id}` 返回完整记录，`POST /final-review/jobs/{render_id}` 提交已有版本或重试失败任务，`POST /final-review/jobs/{render_id}/decision` 只记录人工决定。
+
+### Windows CapCut 本地交接
+
+- 整集渲染在任务入队时持久化 `edit_mode`。`direct` 在粗剪后直接进入 AI 审查，`capcut` 进入 `awaiting_edit`，等待精剪交回或显式跳过。省略参数时由 `CAPCUT_DEFAULT_EDIT` 决定。
+- `GET /final-review/capcut/pending` 仅返回仍是当前版本、等待精剪且尚未交接的粗剪。Windows 程序经环回 API 取得逐镜画面、对白、可用的 BGM 和音效及 SRT。索引注册成功后通过 `POST /final-review/capcut/{render_id}/imported` 记账。同版本交接以渲染 ID 幂等，CapCut 运行时先暂存。模板为 CapCut 9.9 Windows 本地草稿结构。
+- `POST /final-review/capcut/{render_id}/export` 接收 `video/mp4`，上限 256 MiB，检查文件、时长和画幅。有效导出另存为新渲染版本，重新排入 AI 审核。相同视频重复提交幂等，过时粗剪拒绝新提交。精剪版使用视频中的字幕，便于 AI 审查实际时间点。
+- `scripts/capcut_export_watcher.py` 监听本机 CapCut 导出目录（默认 `~/Videos/AI短剧导出`），在 MP4 写入稳定且校验 `ftyp` 头后，按文件名 UUID、剧名或唯一 `awaiting_edit` 任务自动提交到 `POST /final-review/capcut/{render_id}/export`，以文件 SHA-256 去重并轮询记录新版本直至 `awaiting_human`。
+- 配乐阶段使用 OpenTracks（原 DOVA-SYNDROME）官方搜索和曲目下载。`PUT /episodes/{episode_id}/dova-bgm` 绑定下载音频到项目，并在对象素材记录保存曲目、作者、链接和许可证链接。n8n 在渲染前接入该素材。
+
+---
+
+## 明日方舟二创混合架构（PRTS 平台导入 + 混合渲染）
+
+- **外部素材源抽象（`app/providers/asset_source/`）**：定义 `AssetSourceProvider` 接口与 `PRTSAssetProvider`（`source="prts"`），仅允许访问 `https://prts.wiki/api.php` 与 `https://media.prts.wiki/...`（禁用重定向、体积上限 12 MiB、解析校验图片格式），避免任意 SSRF。
+- **导入与差分扩展接口（`app/routers/asset_import.py`）**：
+  - `GET /assets/sources/{source}/search`：按干员名或 AVG 背景关键词检索 PRTS 文件候选。
+  - `POST /characters/{character_id}/import-sprite`：拉取干员基准立绘（支持 `e0`/`e2`/`skin` 阶次与 `e2→e0` 回退），同步写入 `character_sprites` 与 `characters.ref_image_url`，在 `assets` 记录 `platform_sprite_import` 出处，并按 `auto_expand_sprites` 自动入队 `sprite_tasks`（`overwrite=false`，保留 PRTS 基准图并由 AI 扩展多表情与 `mouth_open`/`eyes_closed`）。
+  - `POST /projects/{project_id}/backgrounds/{key}/import` 与 `POST /projects/{project_id}/import-assets`：单张或批量导入 PRTS AVG 背景与角色立绘，记录 `platform_background_import` 出处。
+- **混合渲染与提示词**：`content_mode="fan"` 在大纲与剧本阶段注入《明日方舟》世界观及 PRTS 官方干员代号约束；`storyboard_puppet.md` 区分普通镜头（`shot_type="puppet"`）与重点镜头（`importance="high"` 可选 `shot_type="full_image"`）；`image_service.generate_episode_images` 在未显式传 `shot_nos` 时自动跳过 `shot_type="puppet"` 镜头（`source="skipped_puppet"`），仅对 `full_image` 重点镜头调用 Gemini。
+- **n8n 编排**：新增 `workflows/arknights-fan-episode.json`（Webhook `arknights-fan-episode`），默认 `16:9` / `1080p` / `content_mode="fan"` / `render_style="puppet"` / `edit_mode="capcut"`，串联 PRTS 批量导入、AI 差分轮询、DOVA-SYNDROME BGM 绑定、配音与重点镜头补画及混合渲染。

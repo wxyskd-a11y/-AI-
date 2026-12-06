@@ -285,6 +285,8 @@ render_tasks = Table(
     "render_tasks",
     metadata,
     Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("edit_mode", Text, nullable=False, server_default="direct"),
+    CheckConstraint("edit_mode IN ('direct', 'capcut')"),
     Column(
         "episode_id",
         Uuid(as_uuid=True),
@@ -305,6 +307,39 @@ render_tasks = Table(
         postgresql_where=active_voice_tasks,
         sqlite_where=active_voice_tasks,
     ),
+)
+
+
+final_review_jobs = Table(
+    "final_review_jobs",
+    metadata,
+    Column(
+        "render_task_id",
+        Uuid(as_uuid=True),
+        ForeignKey("render_tasks.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "episode_id",
+        Uuid(as_uuid=True),
+        ForeignKey("episodes.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("status", Text, nullable=False),
+    Column("report", JsonType),
+    Column("reviewer_note", Text),
+    Column("capcut_imported_at", DateTime(timezone=True)),
+    Column(
+        "edited_render_id", Uuid(as_uuid=True), ForeignKey("render_tasks.id", ondelete="SET NULL")
+    ),
+    Column("error_code", Text),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint(
+        "status IN ('awaiting_edit', 'edited', 'queued', 'running', 'awaiting_human', 'approved', "
+        "'changes_requested', 'failed')"
+    ),
+    Index("ix_final_review_queue", "status", "created_at"),
 )
 
 
@@ -367,6 +402,33 @@ reviews = Table(
     CheckConstraint("decision IN ('pending', 'approved', 'rejected')"),
     Index("ix_reviews_episode_stage_created", "episode_id", "stage", "created_at"),
     Index("ix_reviews_project_stage", "project_id", "stage"),
+)
+
+
+character_rigs = Table(
+    "character_rigs",
+    metadata,
+    Column(
+        "character_id",
+        Uuid(as_uuid=True),
+        ForeignKey("characters.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "project_id",
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("view", Text, primary_key=True),
+    Column("width", Integer, nullable=False),
+    Column("height", Integer, nullable=False),
+    Column("parts", JsonType, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    CheckConstraint("view IN ('front', 'back')"),
+    CheckConstraint("width > 0"),
+    CheckConstraint("height > 0"),
+    Index("ix_character_rigs_project", "project_id"),
 )
 
 

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>成片审核</title>
+<style>
+:root{color-scheme:dark;--panel:#171e2b;--border:#323d51;--text:#edf1f9;--muted:#a8b4c8;--accent:#7dd3fc}
+*{box-sizing:border-box}
+body{margin:0;background:#0e131d;color:var(--text);font:16px/1.55 "Microsoft YaHei",system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:28px 24px}
+h1{font-size:28px;margin:0 0 20px} h2{margin-top:0;font-size:18px}
+form, nav{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 16px;align-items:center}
+input,select,textarea,button{font:inherit;border-radius:7px;border:1px solid var(--border);padding:7px 11px;background:#141b27;color:var(--text)}
+input{flex:1;min-width:250px}button{cursor:pointer}button:hover:enabled{border-color:var(--accent)}
+a{color:var(--accent)}.layout{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:18px}
+article,aside{background:var(--panel);border:1px solid var(--border);padding:16px;border-radius:12px}
+video{width:100%;max-height:60vh;background:#080b11}p{margin:0 0 14px}textarea{width:100%;margin:4px 0 10px}
+ul{padding-left:18px;margin:0 0 16px}li{margin:8px 0}li button{margin-right:6px;font-variant-numeric:tabular-nums}
+#status{color:var(--muted);min-height:25px}.actions{display:flex;gap:8px}#approve{background:#114c46}#changes{background:#633530}
+[hidden]{display:none!important}@media(max-width:800px){.layout{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<h1>成片审核</h1>
+<form id="lookup">
+<label for="render-id">渲染任务编号</label>
+<input id="render-id" type="text" required placeholder="粘贴渲染任务 UUID">
+<button>提交 AI 审查</button>
+</form>
+<nav><label for="queue">近期审查</label><select id="queue"></select><button id="refresh">刷新</button></nav>
+<p id="status" role="status"></p>
+<form id="edit" hidden>
+<label for="export-file">CapCut 导出的 MP4</label>
+<input id="export-file" type="file" accept="video/mp4,.mp4" required>
+<button id="send-export">提交精剪版终审</button>
+<button id="skip-edit" type="button">跳过精剪，直接送审</button>
+</form>
+<p id="edit-help" hidden></p>
+<a id="edited-version" hidden>打开精剪版审核</a>
+<div id="details" class="layout" hidden>
+<article><video id="video" controls preload="metadata"></video><a id="subtitles">下载 SRT 字幕</a></article>
+<aside>
+<h2>AI 审查结果</h2>
+<p id="summary"></p><ul id="findings"></ul>
+<div id="decision" hidden><label for="note">人工意见</label><textarea id="note" rows="3" maxlength="2000"></textarea>
+<div class="actions"><button id="approve">通过</button><button id="changes">退回修改</button></div></div>
+<p id="record"></p>
+</aside>
+</div>
+</main><script>
+const item = id => document.getElementById(id);
+const state = { id: null, timer: null };
+const capcutEnabled = "__CAPCUT_ENABLED__" === "true";
+const names = {queued:"AI 排队",running:"AI 审查中",awaiting_human:"待人工审核",approved:"人工通过",
+  changes_requested:"人工退回",failed:"AI 审查失败",awaiting_edit:"待 CapCut 精剪",edited:"精剪版已送审"};
+const kinds = {picture:"画面",audio:"声音",subtitle:"字幕",pacing:"节奏",continuity:"连贯性"};
+const route = id => "/final-review/jobs/" + encodeURIComponent(id);
+async function json(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || data.detail?.message || "请求失败");
+  return data;
+}
+async function loadList() {
+  const jobs = await json("/final-review/jobs");
+  item("queue").replaceChildren(new Option(jobs.length ? "选择成片" : "暂无审查任务",""));
+  for (const job of jobs) {
+    const label = job.project_title + " · 第 " + job.episode_no + " 集 · " + names[job.status];
+    item("queue").add(new Option(label, job.render_task_id));
+  }
+  item("queue").value = state.id || "";
+}
+async function show(id) {
+  clearTimeout(state.timer);
+  state.id = id;
+  item("render-id").value = id;
+  const data = await json(route(id));
+  if (state.id !== id) return;
+  history.replaceState(null,"","?render_task_id="+encodeURIComponent(id));
+  item("status").textContent = data.project_title + " · 第 " + data.episode_no + " 集 · " + names[data.status]
+    + (data.error_code ? " · " + data.error_code : "");
+  item("details").hidden = false;
+  const player = item("video");
+  if (player.getAttribute("src") !== route(id)+"/video") {
+    player.src = route(id)+"/video";
+    item("subtitles").href = route(id)+"/subtitles";
+    item("note").value = "";
+  }
+  item("summary").textContent = data.report?.summary || "";
+  item("findings").replaceChildren();
+  for (const finding of (data.report?.findings || [])) {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.textContent = finding.at_sec.toFixed(1)+" 秒";
+    button.onclick = () => { player.currentTime = finding.at_sec; };
+    row.append(button, kinds[finding.category]+" · "+(finding.severity==="blocking" ? "重点" : "一般")+" "+finding.explanation);
+    item("findings").append(row);
+  }
+  item("decision").hidden = data.status !== "awaiting_human";
+  const awaitingEdit = capcutEnabled && data.status === "awaiting_edit";
+  const isRevision = capcutEnabled && data.source_render_task_id && data.status === "changes_requested" && !data.edited_render_id;
+  const handoff = awaitingEdit
+    ? (data.capcut_imported_at ? "已导入 CapCut 本地草稿" : "等待 CapCut 本地导入，若 CapCut 正在运行，请退出后重新打开")
+    : "";
+  item("edit").hidden = !awaitingEdit && !isRevision;
+  item("skip-edit").hidden = !awaitingEdit;
+  item("edit-help").hidden = !awaitingEdit && !isRevision;
+  item("edit-help").textContent = "从 CapCut 导出包含画面字幕的 MP4，再上传这版进入 AI 终审。";
+  item("subtitles").hidden = Boolean(data.source_render_task_id);
+  item("edited-version").hidden = !data.edited_render_id;
+  item("edited-version").href = "?render_task_id=" + encodeURIComponent(data.edited_render_id || "");
+  item("record").textContent = [data.reviewer_note, handoff].filter(Boolean).join(" · ");
+  if (data.status === "queued" || data.status === "running" || (handoff && !data.capcut_imported_at))
+    state.timer = setTimeout(() => safe(() => show(id)),2500);
+}
+const safe = async action => {
+  try { await action(); } catch(error) { item("status").textContent = error.message; }
+};
+item("lookup").onsubmit = event => {
+  event.preventDefault();
+  safe(async () => {
+    const id = item("render-id").value.trim();
+    await json(route(id),{method:"POST"}); await loadList(); await show(id);
+  });
+};
+item("queue").onchange = event => { if (event.target.value) safe(() => show(event.target.value)); };
+item("refresh").onclick = () => safe(async () => { await loadList(); if (state.id) await show(state.id); });
+item("skip-edit").onclick = () => safe(async () => {
+  const id = state.id;
+  await json(route(id),{method:"POST"}); await loadList(); await show(id);
+});
+item("edit").onsubmit = event => {
+  event.preventDefault();
+  const id = state.id;
+  const button = item("send-export");
+  button.disabled = true;
+  safe(async () => {
+    try {
+      const file = item("export-file").files[0];
+      const job = await json("/final-review/capcut/"+encodeURIComponent(id)+"/export",{
+        method:"POST",headers:{"Content-Type":"video/mp4"},body:file
+      });
+      item("edit").reset(); await loadList(); await show(job.render_task_id);
+    } finally { button.disabled = false; }
+  });
+};
+function save(status) {
+  safe(async () => {
+    const note = item("note").value.trim();
+    if (status === "changes_requested" && !note) throw new Error("请填写返工原因");
+    await json(route(state.id)+"/decision", {
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status,note})
+    });
+    await loadList(); await show(state.id);
+  });
+}
+item("approve").onclick = () => save("approved");
+item("changes").onclick = () => save("changes_requested");
+safe(async () => {
+  const id = new URLSearchParams(location.search).get("render_task_id");
+  await loadList();
+  if (id) await show(id);
+  else if (item("queue").options.length > 1) await show(item("queue").options[1].value);
+});
+</script></body></html>

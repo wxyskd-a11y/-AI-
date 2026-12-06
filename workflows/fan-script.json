@@ -1,0 +1,108 @@
+{
+  "id": "FanSkitSources01",
+  "name": "二创短剧 · 当周热梗与大纲",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "drama-fan-outline",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "7fd1b335-8e68-4a63-b2fc-6113029ad099",
+      "id": "7fd1b335-8e68-4a63-b2fc-6113029ad001",
+      "name": "提交二创大纲",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst outline = body?.outline;\nconst evidence = body?.meme;\nif (!outline || outline.content_mode !== \"fan\" || !evidence) {\n  throw new Error(\"请提供二创 outline 与有日期和出处的 meme\");\n}\nconst {term, observed_on, ranking_url, entry_url, setup, payoff} = evidence;\nif (typeof term !== \"string\" || !term.trim() || term.length > 30\n    || typeof setup !== \"string\" || !setup.trim() || setup.length > 65\n    || typeof payoff !== \"string\" || !payoff.trim() || payoff.length > 65\n    || typeof observed_on !== \"string\" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(observed_on)\n    || typeof ranking_url !== \"string\" || typeof entry_url !== \"string\"\n    || ranking_url !== \"https://www.geng8.com/rank/day/\" + observed_on + \"/\"\n    || !/^https:\\/\\/www\\.geng8\\.com\\/word\\/[a-z0-9_-]+\\.html$/.test(entry_url)\n    || !Number.isInteger(evidence.rank) || evidence.rank < 1 || evidence.rank > 30) {\n  throw new Error(\"请用最近的榜单记录和原创的铺垫、回收句式\");\n}\nconst observed = Date.parse(observed_on + \"T00:00:00+08:00\");\nconst today = Date.parse($now.setZone(\"Asia/Shanghai\").toISODate() + \"T00:00:00+08:00\");\nif (!Number.isFinite(observed) || observed > today || today - observed > 6 * 86400000) {\n  throw new Error(\"热梗证据须在最近七天内\");\n}\nconst instructions = \"当周热梗「\" + term + \"」。铺垫：\" + setup + \"。回收：\" + payoff\n  + \"。保留角色原有性格，以剧情动作和对白触发笑点。\";\nconst style = ((outline.style_notes ?? \"\") + \" \" + instructions).trim();\nif (style.length > 300) throw new Error(\"风格和热梗提示合计须在 300 字内\");\nreturn [{json:{outline:{aspect_ratio:\"16:9\", ...outline, style_notes:style},meme:evidence}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "7fd1b335-8e68-4a63-b2fc-6113029ad002",
+      "name": "核验当周热梗",
+      "position": [
+        245,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/script/outline",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.outline) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "id": "7fd1b335-8e68-4a63-b2fc-6113029ad003",
+      "name": "生成二创大纲",
+      "position": [
+        490,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{json:{outline:$input.first().json,meme:$('核验当周热梗').first().json.meme}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "7fd1b335-8e68-4a63-b2fc-6113029ad004",
+      "name": "返回大纲与热梗",
+      "position": [
+        735,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "提交二创大纲": {
+      "main": [
+        [
+          {
+            "node": "核验当周热梗",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "核验当周热梗": {
+      "main": [
+        [
+          {
+            "node": "生成二创大纲",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "生成二创大纲": {
+      "main": [
+        [
+          {
+            "node": "返回大纲与热梗",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

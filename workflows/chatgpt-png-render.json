@@ -1,0 +1,655 @@
+{
+  "id": "dramaChatgptPng1",
+  "name": "AI 短剧 · ChatGPT PNG 导入并渲染",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "drama-chatgpt-png",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0001",
+      "name": "打开立绘上传页",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -160
+      ],
+      "webhookId": "0aa388f0-c5cf-46c6-adad-ae7208be0090"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "drama-chatgpt-png-upload",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0002",
+      "name": "导入立绘请求",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        20
+      ],
+      "webhookId": "0aa388f0-c5cf-46c6-adad-ae7208be0002"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst fields = item.json.body ?? item.json;\nconst failure = (status, code, message) => [{json: {status, result: {error: {code, message}}}}];\nconst uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nconst project_id = String(fields.project_id ?? '').trim().toLowerCase();\nconst character_id = String(fields.character_id ?? '').trim().toLowerCase();\nconst episode_id = String(fields.episode_id ?? '').trim().toLowerCase();\nif (!uuid.test(project_id) || !uuid.test(character_id) || (episode_id && !uuid.test(episode_id))) {\n  return failure(400, 'INVALID_ID', '请填写有效的项目和角色 UUID，剧集 UUID 可以留空。');\n}\nconst files = Object.keys(item.binary ?? {});\nif (files.length !== 1 || !['png','png0','png_0'].includes(files[0])) {\n  return failure(400, 'PNG_REQUIRED', '请在 png 字段上传一张 PNG。');\n}\nconst data = await this.helpers.getBinaryDataBuffer(0, files[0]);\nif (data.length > 10 * 1024 * 1024) return failure(413, 'PNG_TOO_LARGE', 'PNG 最大为 10 MiB。');\nif (data.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {\n  return failure(400, 'INVALID_PNG', '上传内容必须是 PNG。');\n}\nreturn [{json: {project_id, character_id, episode_id, image_base64: data.toString('base64')}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0003",
+      "name": "校验 PNG 和编号",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0aa388f0-c5cf-46c6-adad-ae7208be0004",
+              "leftValue": "={{ !$json.status }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0004",
+      "name": "输入有效",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://drama-api:8000/projects/' + $json.project_id }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0005",
+      "name": "读取目标项目",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst { project_id, character_id, episode_id } = $('校验 PNG 和编号').first().json;\nconst failure = (status, code, message) => [{json: {status, result: {error: {code, message}}}}];\nif (res.statusCode !== 200) {\n  return [{json: {status: res.statusCode, result: res.body}}];\n}\nif (res.body?.project?.render_style !== 'puppet') {\n  return failure(409, 'PUPPET_REQUIRED', '请使用已配置角色分层渲染的项目。');\n}\nif (!res.body.characters?.some(character => character.id === character_id)) {\n  return failure(404, 'CHARACTER_NOT_IN_PROJECT', '这个项目中没有指定角色。');\n}\nif (episode_id && !res.body.episodes?.some(episode => episode.id === episode_id)) {\n  return failure(404, 'EPISODE_NOT_IN_PROJECT', '这个项目中没有指定剧集。');\n}\nreturn [{json: {project_id, character_id, episode_id}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0006",
+      "name": "核对角色和剧集",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0aa388f0-c5cf-46c6-adad-ae7208be0007",
+              "leftValue": "={{ !$json.status }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0007",
+      "name": "目标有效",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'http://drama-api:8000/characters/' + $json.character_id + '/sprites/neutral' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({image_base64: $('校验 PNG 和编号').first().json.image_base64, content_type: 'image/png', trim_transparent: true}) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0008",
+      "name": "把 PNG 写入角色立绘",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nif (res.statusCode !== 200) return [{json: {status: res.statusCode, result: res.body}}];\nconst episode_id = $('核对角色和剧集').first().json.episode_id;\nreturn [{json: {status: 200, result: {sprite: res.body}, episode_id}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0009",
+      "name": "准备下一步",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0aa388f0-c5cf-46c6-adad-ae7208be0010",
+              "leftValue": "={{ $json.status === 200 && !!$json.episode_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0010",
+      "name": "需要排队渲染",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/render/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id: $json.episode_id}) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0011",
+      "name": "排队整集渲染",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst sprite = $('准备下一步').first().json.result.sprite;\nif (res.statusCode >= 400) return [{json: {status: res.statusCode, result: {sprite, ...res.body}}}];\nconst task_id = res.body.task_id;\nreturn [{json: {status: 202, result: {sprite, render: res.body, status_url: 'http://127.0.0.1:5678/webhook/drama-chatgpt-png-status?task_id=' + task_id}}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0012",
+      "name": "返回立绘和任务编号",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "drama-chatgpt-png-status",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0013",
+      "name": "查询渲染进度",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        380
+      ],
+      "webhookId": "0aa388f0-c5cf-46c6-adad-ae7208be0013"
+    },
+    {
+      "parameters": {
+        "jsCode": "const task_id = String($input.first().json.query?.task_id ?? '').trim();\nconst uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nif (!uuid.test(task_id)) {\n  return [{json: {status: 400, result: {error: {code:'INVALID_TASK_ID', message:'请填写有效的 task_id。'}}}}];\n}\nreturn [{json:{task_id}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0014",
+      "name": "校验任务编号",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0aa388f0-c5cf-46c6-adad-ae7208be0015",
+              "leftValue": "={{ !$json.status }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0015",
+      "name": "任务编号有效",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://drama-api:8000/render/tasks/' + $json.task_id }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0016",
+      "name": "读取渲染任务",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nreturn [{json: {status: res.statusCode, result: res.body}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0017",
+      "name": "返回渲染状态",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0018",
+      "name": "返回结果",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2420,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const query = $input.first().json.query ?? {};\nconst uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nconst valid = value => typeof value === 'string' && uuid.test(value) ? value : '';\nconst html = \"<!doctype html>\\n<html lang=\\\"zh-CN\\\"><head><meta charset=\\\"utf-8\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width,initial-scale=1\\\"><title>导入 ChatGPT 立绘</title>\\n<style>body{background:#f4f5f8;color:#202735;font:16px system-ui,sans-serif;margin:0}main{max-width:36rem;margin:4rem auto;padding:0 1.5rem}form{background:white;border:1px solid #d8dde6;border-radius:12px;padding:1.5rem}label{display:block;margin-bottom:1rem;font-weight:600}input{display:block;box-sizing:border-box;width:100%;margin-top:.35rem;padding:.6rem;border:1px solid #b8c0ce;border-radius:6px;font:inherit}button{padding:.65rem 1rem;background:#173c92;color:white;border:0;border-radius:6px;font:inherit;cursor:pointer}p{line-height:1.5}</style></head>\\n<body><main><h1>导入 ChatGPT 立绘</h1><p>选择一张透明 PNG（最大 10 MiB）。填写剧集 ID 后会排队重渲染，留空时只更新立绘。</p>\\n<form action=\\\"http://127.0.0.1:5678/webhook/drama-chatgpt-png-upload\\\" method=\\\"post\\\" enctype=\\\"multipart/form-data\\\" target=\\\"_blank\\\">\\n<label>项目 ID<input name=\\\"project_id\\\" value=\\\"PROJECT_VALUE\\\" required></label>\\n<label>角色 ID<input name=\\\"character_id\\\" value=\\\"CHARACTER_VALUE\\\" required></label>\\n<label>剧集 ID（可选）<input name=\\\"episode_id\\\" value=\\\"EPISODE_VALUE\\\"></label>\\n<label>透明 PNG<input name=\\\"png\\\" type=\\\"file\\\" accept=\\\"image/png,.png\\\" required></label>\\n<button type=\\\"submit\\\">导入 PNG</button></form></main></body></html>\"\n  .replace('PROJECT_VALUE', valid(query.project_id))\n  .replace('CHARACTER_VALUE', valid(query.character_id))\n  .replace('EPISODE_VALUE', valid(query.episode_id));\nreturn [{json: {html}}];"
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0091",
+      "name": "填写本机上传表单",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        230,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "0aa388f0-c5cf-46c6-adad-ae7208be0092",
+      "name": "显示 PNG 上传表单",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        450,
+        -320
+      ]
+    }
+  ],
+  "connections": {
+    "导入立绘请求": {
+      "main": [
+        [
+          {
+            "node": "校验 PNG 和编号",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "校验 PNG 和编号": {
+      "main": [
+        [
+          {
+            "node": "输入有效",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "输入有效": {
+      "main": [
+        [
+          {
+            "node": "读取目标项目",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "读取目标项目": {
+      "main": [
+        [
+          {
+            "node": "核对角色和剧集",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "核对角色和剧集": {
+      "main": [
+        [
+          {
+            "node": "目标有效",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "目标有效": {
+      "main": [
+        [
+          {
+            "node": "把 PNG 写入角色立绘",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "把 PNG 写入角色立绘": {
+      "main": [
+        [
+          {
+            "node": "准备下一步",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "准备下一步": {
+      "main": [
+        [
+          {
+            "node": "需要排队渲染",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "需要排队渲染": {
+      "main": [
+        [
+          {
+            "node": "排队整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "排队整集渲染": {
+      "main": [
+        [
+          {
+            "node": "返回立绘和任务编号",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "返回立绘和任务编号": {
+      "main": [
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询渲染进度": {
+      "main": [
+        [
+          {
+            "node": "校验任务编号",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "校验任务编号": {
+      "main": [
+        [
+          {
+            "node": "任务编号有效",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "任务编号有效": {
+      "main": [
+        [
+          {
+            "node": "读取渲染任务",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "读取渲染任务": {
+      "main": [
+        [
+          {
+            "node": "返回渲染状态",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "返回渲染状态": {
+      "main": [
+        [
+          {
+            "node": "返回结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "打开立绘上传页": {
+      "main": [
+        [
+          {
+            "node": "填写本机上传表单",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "填写本机上传表单": {
+      "main": [
+        [
+          {
+            "node": "显示 PNG 上传表单",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {}
+}

@@ -1,0 +1,425 @@
+{
+  "id": "dramaPuppetParts1",
+  "name": "AI 短剧 · 部件分层与关键帧",
+  "active": false,
+  "nodes": [
+    {
+      "name": "上传角色部件",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "drama-rig-upload",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970001",
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "45ef09cd-7fb8-45ba-a1cf-4fea92970001"
+    },
+    {
+      "name": "验证部件请求",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nconst invalid = message => [{json:{statusCode:400,body:{error:{code:'INVALID_REQUEST',message}}}}];\nconst {character_id, view = 'front', parts} = $input.first().json.body ?? {};\nif (!uuid.test(character_id ?? '') || !['front','back'].includes(view) || !Array.isArray(parts)) {\n  return invalid('需要角色 UUID、front 或 back 视角及 parts 数组。');\n}\nreturn [{json:{character_id,view,parts}}];"
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970002",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "name": "部件请求有效",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970003",
+              "leftValue": "={{ !$json.statusCode || $json.statusCode < 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970003",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "name": "保存 PNG 部件",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'http://drama-api:8000/characters/' + $json.character_id + '/rigs/' + $json.view }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({parts:$json.parts}) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970004",
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "name": "设置镜头并渲染",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "drama-rig-render",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970005",
+      "position": [
+        0,
+        290
+      ],
+      "webhookId": "45ef09cd-7fb8-45ba-a1cf-4fea92970005"
+    },
+    {
+      "name": "验证镜头请求",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nconst invalid = message => [{json:{statusCode:400,body:{error:{code:'INVALID_REQUEST',message}}}}];\nconst {episode_id, shot_no, layers} = $input.first().json.body ?? {};\nif (!uuid.test(episode_id ?? '') || !Number.isInteger(shot_no) || shot_no < 1 || !Array.isArray(layers) || !layers.length) {\n  return invalid('需要剧集 UUID、正整数镜号及 layers 数组。');\n}\nreturn [{json:{episode_id,shot_no,layers}}];"
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970006",
+      "position": [
+        220,
+        290
+      ]
+    },
+    {
+      "name": "镜头请求有效",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970007",
+              "leftValue": "={{ !$json.statusCode || $json.statusCode < 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970007",
+      "position": [
+        440,
+        290
+      ]
+    },
+    {
+      "name": "保存镜头部件动作",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'http://drama-api:8000/episodes/' + $json.episode_id + '/shots/' + $json.shot_no + '/puppet' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({shot_type:'puppet',layers:$json.layers}) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970008",
+      "position": [
+        660,
+        290
+      ]
+    },
+    {
+      "name": "镜头已保存",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970009",
+              "leftValue": "={{ !$json.statusCode || $json.statusCode < 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970009",
+      "position": [
+        880,
+        290
+      ]
+    },
+    {
+      "name": "提交整集渲染",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/render/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({episode_id:$('验证镜头请求').first().json.episode_id}) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970010",
+      "position": [
+        1100,
+        290
+      ]
+    },
+    {
+      "name": "附上渲染状态地址",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nif (res.statusCode === 202 && res.body?.task_id) {\n  res.body.status_path = '/render/tasks/' + res.body.task_id;\n}\nreturn [{json:res}];"
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970011",
+      "position": [
+        1320,
+        290
+      ]
+    },
+    {
+      "name": "返回接口结果",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.body }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode }}"
+        }
+      },
+      "id": "45ef09cd-7fb8-45ba-a1cf-4fea92970012",
+      "position": [
+        1540,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "上传角色部件": {
+      "main": [
+        [
+          {
+            "node": "验证部件请求",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "验证部件请求": {
+      "main": [
+        [
+          {
+            "node": "部件请求有效",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "部件请求有效": {
+      "main": [
+        [
+          {
+            "node": "保存 PNG 部件",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回接口结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "保存 PNG 部件": {
+      "main": [
+        [
+          {
+            "node": "返回接口结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "设置镜头并渲染": {
+      "main": [
+        [
+          {
+            "node": "验证镜头请求",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "验证镜头请求": {
+      "main": [
+        [
+          {
+            "node": "镜头请求有效",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "镜头请求有效": {
+      "main": [
+        [
+          {
+            "node": "保存镜头部件动作",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回接口结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "保存镜头部件动作": {
+      "main": [
+        [
+          {
+            "node": "镜头已保存",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "镜头已保存": {
+      "main": [
+        [
+          {
+            "node": "提交整集渲染",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "返回接口结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "提交整集渲染": {
+      "main": [
+        [
+          {
+            "node": "附上渲染状态地址",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "附上渲染状态地址": {
+      "main": [
+        [
+          {
+            "node": "返回接口结果",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {}
+}

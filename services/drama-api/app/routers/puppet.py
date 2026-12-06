@@ -25,9 +25,11 @@ from app.models.puppet import (
     SpriteListResponse,
     SpriteTaskResponse,
     SpriteUploadRequest,
+    SpriteView,
     StyleRefUploadRequest,
     StyleRefUploadResponse,
 )
+from app.models.rig import RigRead, RigUpload
 from app.models.script import Expression, ShotRead
 from app.providers.storage.base import StorageError
 from app.services import puppet_assets, sprite_tasks
@@ -54,6 +56,36 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, CutoutError):
         return HTTPException(status_code=502, detail={"code": exc.code, "message": str(exc)})
     return HTTPException(status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)})
+
+
+@router.put(
+    "/characters/{character_id}/rigs/{view}",
+    response_model=RigRead,
+    summary="上传角色的分层 PNG 部件与变换中心",
+    responses=_ERRORS,
+)
+def upload_character_rig(
+    character_id: UUID, view: SpriteView, payload: RigUpload, request: Request
+) -> RigRead:
+    try:
+        return puppet_assets.upload_character_rig(
+            request.app.state.engine, request.app.state.storage, character_id, view, payload
+        )
+    except (NotFound, ValueError, StorageError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/characters/{character_id}/rigs/{view}",
+    response_model=RigRead,
+    summary="获取角色部件、画布尺寸与变换中心",
+    responses={404: {"model": ErrorResponse}},
+)
+def get_character_rig(character_id: UUID, view: SpriteView, request: Request) -> RigRead:
+    try:
+        return puppet_assets.get_character_rig(request.app.state.engine, character_id, view)
+    except NotFound as exc:
+        raise _http_error(exc) from exc
 
 
 @router.put(

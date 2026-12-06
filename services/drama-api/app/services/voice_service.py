@@ -191,6 +191,8 @@ def synthesize_episode(
     storage: ObjectStorage,
     episode_id: UUID,
     call_logger: CallLogger,
+    *,
+    shot_nos: set[int] | None = None,
 ) -> SynthesizeOutcome:
     episode = script_service.get_episode(engine, episode_id)
     if episode is None:
@@ -198,6 +200,11 @@ def synthesize_episode(
     rows = storyboard_service.list_shots(engine, episode_id)
     if not rows:
         raise ValueError("这一集还没有分镜，请先调用 /storyboard/split")
+
+    if shot_nos is not None:
+        if not shot_nos or not shot_nos.issubset({row["shot_no"] for row in rows}):
+            raise ValueError("指定的补录镜号不存在")
+        rows = [row for row in rows if row["shot_no"] in shot_nos]
 
     project_id = episode["project_id"]
     assign = assign_voices(engine, tts, project_id)  # fills any character still without a voice
@@ -359,3 +366,4 @@ __all__ = [
     "shot_segments",
     "synthesize_episode",
 ]
+

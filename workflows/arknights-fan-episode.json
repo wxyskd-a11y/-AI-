@@ -1,0 +1,237 @@
+{
+  "name": "明日方舟二创 · PRTS 立绘背景 + 混合渲染 + DOVA BGM",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "arknights-fan-episode",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "ak000000-0000-4000-8000-000000000001",
+      "name": "提交明日方舟二创",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "ak000000-0000-4000-8000-000000000099"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body ?? {};\nconst premise = typeof body.premise === 'string' ? body.premise.trim() : '';\nif (!premise) {\n  throw new Error('请提供原创的明日方舟二创剧情 premise');\n}\nconst episodeCount = body.episode_count ?? 1;\nconst episodeNo = body.episode_no ?? 1;\nif (!Number.isInteger(episodeCount) || !Number.isInteger(episodeNo) || episodeNo < 1 || episodeNo > episodeCount) {\n  throw new Error('episode_no 必须在 1 到 episode_count 之间');\n}\nconst editMode = body.edit_mode ?? 'capcut';\nif (!['capcut', 'direct'].includes(editMode)) {\n  throw new Error('edit_mode 只能是 capcut 或 direct');\n}\nconst outline = {\n  genre: (typeof body.genre === 'string' && body.genre.trim()) ? body.genre.trim() : '明日方舟日常搞笑二创',\n  premise,\n  episode_count: episodeCount,\n  aspect_ratio: body.aspect_ratio ?? '16:9',\n  target_duration_sec: body.target_duration_sec ?? 60,\n  content_mode: 'fan',\n  render_style: 'puppet',\n  output_resolution: body.output_resolution ?? '1080p',\n  script_format: body.script_format ?? 'skit'\n};\nif (body.title) outline.title = body.title;\nif (body.style_notes) outline.style_notes = body.style_notes;\nreturn [{\n  json: {\n    outline,\n    episode_no: episodeNo,\n    prts_characters: Array.isArray(body.prts_characters) ? body.prts_characters : null,\n    prts_backgrounds: Array.isArray(body.prts_backgrounds) ? body.prts_backgrounds : [],\n    auto_expand_sprites: body.auto_expand_sprites ?? true,\n    dova_bgm: body.dova_bgm ?? null,\n    has_dova_bgm: Boolean(body.dova_bgm),\n    generate_key_shots: body.generate_key_shots ?? true,\n    edit_mode: editMode\n  }\n}];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000002",
+      "name": "校验与默认配置",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/script/outline",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.outline) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000003",
+      "name": "M1 生成二创大纲",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const outline = $input.first().json;\nconst cfg = $('校验与默认配置').first().json;\nconst ep = (outline.episodes || []).find(item => item.episode_no === cfg.episode_no);\nif (!ep) throw new Error('大纲未返回指定剧集');\nreturn [{ json: { project_id: outline.project_id, episode_id: ep.episode_id, characters: outline.characters || [] } }];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000004",
+      "name": "提取剧集与角色",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/script/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ episode_id: $json.episode_id }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000005",
+      "name": "M1 生成剧本",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/storyboard/split",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ episode_id: $('提取剧集与角色').first().json.episode_id }) }}",
+        "options": { "timeout": 120000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000006",
+      "name": "M1 拆分混合分镜",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('校验与默认配置').first().json;\nconst ctx = $('提取剧集与角色').first().json;\nconst sb = $input.first().json;\nconst chars = cfg.prts_characters ?? ctx.characters.map(c => ({ character_name: c.name, operator_name: c.name, stage: 'e0' }));\nconst bgs = cfg.prts_backgrounds.length > 0\n  ? cfg.prts_backgrounds\n  : [...new Set((sb.shots || []).filter(s => (s.shot_type || 'puppet') === 'puppet').map(s => s.background || s.scene).filter(Boolean))].map(key => ({ key, query: key }));\nreturn [{\n  json: {\n    project_id: ctx.project_id,\n    episode_id: ctx.episode_id,\n    import_payload: {\n      source: 'prts',\n      auto_expand_sprites: cfg.auto_expand_sprites,\n      characters: chars,\n      backgrounds: bgs\n    }\n  }\n}];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000007",
+      "name": "组装 PRTS 导入清单",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://drama-api:8000/projects/' + $json.project_id + '/import-assets' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.import_payload) }}",
+        "options": { "timeout": 180000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000008",
+      "name": "PRTS 导入立绘与背景",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const imported = $input.first().json;\nconst taskIds = imported.expansion_task_ids || [];\nconst deadline = Date.now() + 300000;\nconst statuses = {};\nfor (const tid of taskIds) {\n  while (Date.now() < deadline) {\n    const data = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/puppet/sprite-tasks/' + tid, json: true });\n    statuses[tid] = data.status;\n    if (!['queued', 'running'].includes(data.status)) break;\n    await new Promise(r => setTimeout(r, 3000));\n  }\n}\nreturn [{ json: { episode_id: $('提取剧集与角色').first().json.episode_id, project_id: $('提取剧集与角色').first().json.project_id, sprite_expansion: statuses } }];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000009",
+      "name": "等待 AI 表情差分",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2 },
+          "conditions": [
+            {
+              "id": "ak-bgm-cond-1",
+              "leftValue": "={{ $('校验与默认配置').first().json.has_dova_bgm }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ak000000-0000-4000-8000-000000000010",
+      "name": "是否导入 DOVA BGM",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1980, 0]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'http://drama-api:8000/episodes/' + $('提取剧集与角色').first().json.episode_id + '/dova-bgm' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('校验与默认配置').first().json.dova_bgm) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000011",
+      "name": "绑定 DOVA-SYNDROME BGM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, -100]
+    },
+    {
+      "parameters": {
+        "jsCode": "const episode_id = $('提取剧集与角色').first().json.episode_id;\nconst cfg = $('校验与默认配置').first().json;\nconst voiceTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/voice/synthesize', body: { episode_id }, json: true });\nlet imgTask = null;\nif (cfg.generate_key_shots) {\n  imgTask = await this.helpers.httpRequest({ method: 'POST', url: 'http://drama-api:8000/image/generate', body: { episode_id, overwrite: false }, json: true });\n}\nconst deadline = Date.now() + 300000;\nlet voiceStatus = voiceTask.status;\nwhile (['queued', 'running'].includes(voiceStatus) && Date.now() < deadline) {\n  await new Promise(r => setTimeout(r, 2500));\n  const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/voice/tasks/' + voiceTask.task_id, json: true });\n  voiceStatus = res.status;\n}\nif (voiceStatus !== 'completed') throw new Error('语音合成未完成：' + voiceStatus);\nlet imgStatus = 'skipped';\nif (imgTask) {\n  imgStatus = imgTask.status;\n  while (['queued', 'running'].includes(imgStatus) && Date.now() < deadline) {\n    await new Promise(r => setTimeout(r, 2500));\n    const res = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/image/tasks/' + imgTask.task_id, json: true });\n    imgStatus = res.status;\n  }\n  if (!['completed', 'partial_failed'].includes(imgStatus)) throw new Error('重点镜头生图未完成：' + imgStatus);\n}\nreturn [{ json: { episode_id, voice_status: voiceStatus, key_shot_image_status: imgStatus, edit_mode: cfg.edit_mode } }];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000012",
+      "name": "M2 配音与 M3 重点镜头补画",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2440, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://drama-api:8000/render/episode",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ episode_id: $json.episode_id, edit_mode: $json.edit_mode }) }}",
+        "options": { "timeout": 30000 }
+      },
+      "id": "ak000000-0000-4000-8000-000000000013",
+      "name": "M4/M7 提交混合 1080p 渲染",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2680, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $input.first().json;\nconst deadline = Date.now() + 600000;\nlet current = task;\nwhile (['queued', 'running'].includes(current.status) && Date.now() < deadline) {\n  await new Promise(r => setTimeout(r, 3000));\n  current = await this.helpers.httpRequest({ method: 'GET', url: 'http://drama-api:8000/render/tasks/' + task.task_id, json: true });\n}\nreturn [{\n  json: {\n    project_id: $('提取剧集与角色').first().json.project_id,\n    episode_id: $('提取剧集与角色').first().json.episode_id,\n    render_task_id: task.task_id,\n    render_status: current.status,\n    final_review_url: 'http://127.0.0.1:8000/final-review?render_task_id=' + task.task_id\n  }\n}];"
+      },
+      "id": "ak000000-0000-4000-8000-000000000014",
+      "name": "等待渲染完成并输出审核链接",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2920, 0]
+    }
+  ],
+  "connections": {
+    "提交明日方舟二创": {
+      "main": [[{ "node": "校验与默认配置", "type": "main", "index": 0 }]]
+    },
+    "校验与默认配置": {
+      "main": [[{ "node": "M1 生成二创大纲", "type": "main", "index": 0 }]]
+    },
+    "M1 生成二创大纲": {
+      "main": [[{ "node": "提取剧集与角色", "type": "main", "index": 0 }]]
+    },
+    "提取剧集与角色": {
+      "main": [[{ "node": "M1 生成剧本", "type": "main", "index": 0 }]]
+    },
+    "M1 生成剧本": {
+      "main": [[{ "node": "M1 拆分混合分镜", "type": "main", "index": 0 }]]
+    },
+    "M1 拆分混合分镜": {
+      "main": [[{ "node": "组装 PRTS 导入清单", "type": "main", "index": 0 }]]
+    },
+    "组装 PRTS 导入清单": {
+      "main": [[{ "node": "PRTS 导入立绘与背景", "type": "main", "index": 0 }]]
+    },
+    "PRTS 导入立绘与背景": {
+      "main": [[{ "node": "等待 AI 表情差分", "type": "main", "index": 0 }]]
+    },
+    "等待 AI 表情差分": {
+      "main": [[{ "node": "是否导入 DOVA BGM", "type": "main", "index": 0 }]]
+    },
+    "是否导入 DOVA BGM": {
+      "main": [
+        [{ "node": "绑定 DOVA-SYNDROME BGM", "type": "main", "index": 0 }],
+        [{ "node": "M2 配音与 M3 重点镜头补画", "type": "main", "index": 0 }]
+      ]
+    },
+    "绑定 DOVA-SYNDROME BGM": {
+      "main": [[{ "node": "M2 配音与 M3 重点镜头补画", "type": "main", "index": 0 }]]
+    },
+    "M2 配音与 M3 重点镜头补画": {
+      "main": [[{ "node": "M4/M7 提交混合 1080p 渲染", "type": "main", "index": 0 }]]
+    },
+    "M4/M7 提交混合 1080p 渲染": {
+      "main": [[{ "node": "等待渲染完成并输出审核链接", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

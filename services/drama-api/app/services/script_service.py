@@ -35,6 +35,21 @@ CHARACTER_MIN = 3
 CHARACTER_MAX = 6
 SCENE_MIN = 3
 SCENE_MAX = 5
+ARKNIGHTS_FAN_GUIDANCE = (
+    "【明日方舟二创约束】本剧为《明日方舟》非官方同人二创，立足罗德岛/泰拉世界观。"
+    "角色名必须直接使用 PRTS 官方中文干员代号（如阿米娅、能天使、德克萨斯、凯尔希、拉普兰德等），"
+    "严格贴合原著人设、口癖与彼此称呼，避免 OOC；剧情必须原创构思，禁止套用旧模板或照搬主线原台词；"
+    "场景地点尽量复用 1～3 个稳定名称，便于匹配 PRTS AVG 剧情背景。"
+)
+
+
+def _with_fan_guidance(content_mode: str | None, style_notes: str | None) -> str:
+    base = (style_notes or "").strip()
+    if content_mode != "fan":
+        return base or "（无）"
+    if not base:
+        return ARKNIGHTS_FAN_GUIDANCE
+    return f"{base}\n{ARKNIGHTS_FAN_GUIDANCE}"
 
 
 class NotFound(Exception):
@@ -155,7 +170,7 @@ def create_outline(
         GENRE=request.genre,
         PREMISE=request.premise,
         EPISODE_COUNT=request.episode_count,
-        STYLE_NOTES=request.style_notes or "（无）",
+        STYLE_NOTES=_with_fan_guidance(request.content_mode, request.style_notes),
         CHARACTER_MIN=CHARACTER_MIN,
         CHARACTER_MAX=CHARACTER_MAX,
         OUTLINE_SCHEMA=build_schema_hint(OutlineOut),
@@ -290,10 +305,14 @@ def generate_episode_script(
         **prompt_settings(project["aspect_ratio"], project["target_duration_sec"]),
     )
 
+    system_text = prompts.system_prompt()
+    if project.get("content_mode") == "fan":
+        system_text = f"{system_text}\n\n{ARKNIGHTS_FAN_GUIDANCE}"
+
     result = provider.chat_json(
         prompt,
         EpisodeScript,
-        system=prompts.system_prompt(),
+        system=system_text,
         temperature=0.8,
         max_tokens=8000,
         purpose="episode",
