@@ -401,6 +401,68 @@ class PropLayer(BaseModel):
         )
 
 
+LayerAction = Literal[
+    "none",
+    "spin",
+    "wobble_spin",
+    "dash",
+    "run_away",
+    "lie_down",
+    "kneel",
+    "hop",
+    "nod",
+    "shake_head",
+]
+LAYER_ACTIONS: tuple[str, ...] = (
+    "none",
+    "spin",
+    "wobble_spin",
+    "dash",
+    "run_away",
+    "lie_down",
+    "kneel",
+    "hop",
+    "nod",
+    "shake_head",
+)
+_ACTION_ALIASES = {
+    "无": "none",
+    "静止": "none",
+    "旋转": "spin",
+    "转圈": "spin",
+    "原地旋转": "spin",
+    "立绘旋转": "spin",
+    "激动旋转": "spin",
+    "摇摆": "wobble_spin",
+    "左右摇摆": "wobble_spin",
+    "乱跑": "dash",
+    "快速乱跑": "dash",
+    "快速移动": "dash",
+    "狂奔": "dash",
+    "来回跑": "dash",
+    "逃跑": "run_away",
+    "连夜逃跑": "run_away",
+    "光速撤退": "run_away",
+    "溜了": "run_away",
+    "横放": "lie_down",
+    "立绘横放": "lie_down",
+    "躺平": "lie_down",
+    "倒地": "lie_down",
+    "趴下": "lie_down",
+    "跪下横放": "lie_down",
+    "滑跪横放": "lie_down",
+    "跪下": "kneel",
+    "下跪": "kneel",
+    "滑跪": "kneel",
+    "蹦跳": "hop",
+    "跳跃": "hop",
+    "原地蹦跳": "hop",
+    "点头": "nod",
+    "摇头": "shake_head",
+    "疯狂摇头": "shake_head",
+}
+
+
 class CharacterLayer(BaseModel):
     """One character sprite placed in a puppet shot."""
 
@@ -415,9 +477,17 @@ class CharacterLayer(BaseModel):
     flip: bool = False
     anchor: LayerAnchor = "auto"
     steady: bool = Field(default=False, strict=True)
+    action: LayerAction = "none"
     fx: list[str] = Field(default_factory=list, max_length=3)
     use_rig: bool = Field(default=False, strict=True)
     part_motion: dict[PartName, PartMotion] = Field(default_factory=dict, max_length=8)
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def _norm_action(cls, value: Any) -> Any:
+        if value in (None, ""):
+            return "none"
+        return _norm_or(value, _ACTION_ALIASES, LAYER_ACTIONS, "none")
 
     @field_validator("fx", mode="before")
     @classmethod
@@ -519,6 +589,42 @@ class EpisodeIdRequest(BaseModel):
     episode_id: UUID
 
 
+class StoryboardSplitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    episode_id: UUID
+    require_approved: bool = False
+
+
+class ScriptUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenes: list[Scene] = Field(min_length=1, max_length=12)
+    review_notes: str | None = Field(default=None, max_length=1000)
+    approve: bool = True
+
+
+class ScriptApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_notes: str | None = Field(default=None, max_length=1000)
+
+
+class EpisodeScriptViewResponse(BaseModel):
+    episode_id: UUID
+    project_id: UUID
+    drama_title: str
+    episode_no: int
+    episode_title: str
+    status: str
+    script_review_status: Literal["pending", "approved"]
+    script_review_notes: str | None = None
+    script_approved_at: str | None = None
+    characters: list[str] = Field(default_factory=list)
+    scenes: list[Scene] = Field(default_factory=list)
+    review_url: str
+
+
 class UsageModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -586,6 +692,7 @@ class Beat(BaseModel):
     speaker: str | None = Field(default=None, max_length=20)
     text: str = Field(min_length=1, max_length=120)
     emotion: str | None = Field(default=None, max_length=20)
+    action: str | None = Field(default=None, max_length=60)
 
     @field_validator("type", mode="before")
     @classmethod

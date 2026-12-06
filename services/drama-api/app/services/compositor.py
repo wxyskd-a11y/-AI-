@@ -69,6 +69,7 @@ class PuppetLayerSpec:
     #: ``"auto"``: wide waist-up sprites flush to bottom edge; tall standing sprites rest on floor.
     anchor: str = "auto"
     steady: bool = False
+    action: str = "none"
     fx: tuple[str, ...] = ()
     rig: RigRead | None = None
     part_motion: dict[str, list[PartKeyframe]] = field(default_factory=dict)
@@ -85,6 +86,7 @@ class PuppetShotSpec:
     prop_urls: dict[str, str] = field(default_factory=dict)
     fx_urls: dict[str, str] = field(default_factory=dict)
     library_dir: str = "/data/library"
+    fx_mode: str = "all"
 
 
 def ease_out_back(t: float, overshoot: float = 1.70158) -> float:
@@ -482,6 +484,85 @@ def _draw_char_fx(
             )
 
 
+def _apply_sprite_action(
+    drawn: Image.Image,
+    action: str,
+    t: float,
+    total_sec: float,
+    cx: float,
+    bottom_y: float,
+    width: int,
+    height: int,
+) -> tuple[Image.Image, float, float]:
+    """Apply expressive dynamic-comic sprite motion (spin, dash, lie_down, kneel, etc.)."""
+    if not action or action == "none":
+        return drawn, cx, bottom_y
+
+    if action == "spin":
+        # Excited rapid 360-degree spin around sprite center
+        angle = (t * 480.0) % 360.0
+        center_y = bottom_y - drawn.height / 2.0
+        rotated = drawn.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx, center_y + rotated.height / 2.0
+
+    if action == "wobble_spin":
+        angle = 20.0 * math.sin(2.0 * math.pi * t * 3.0)
+        center_y = bottom_y - drawn.height / 2.0
+        rotated = drawn.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx, center_y + rotated.height / 2.0
+
+    if action == "dash":
+        # Fast frantic side-to-side running across the stage
+        phase = 2.0 * math.pi * t * 1.65
+        dx = math.sin(phase) * (0.28 * width)
+        vel = math.cos(phase)
+        lean = 12.0 if vel >= 0 else -12.0
+        hop = abs(math.sin(phase * 2.0)) * (0.035 * height)
+        img = drawn if vel >= 0 else drawn.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        rotated = img.rotate(-lean, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx + dx, bottom_y - hop
+
+    if action == "run_away":
+        # Lean forward and zoom rapidly off-screen to the right
+        span = max(0.9, min(total_sec * 0.75, 2.2))
+        prog = min(1.3, (t / span) ** 1.55)
+        dx = prog * (width * 1.05)
+        hop = abs(math.sin(2.0 * math.pi * t * 4.5)) * (0.045 * height)
+        rotated = drawn.rotate(-16.0, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx + dx, bottom_y - hop
+
+    if action == "lie_down":
+        # Tip over 90 degrees horizontally onto the ground (kneel-collapse / flat defeat)
+        p = ease_out_back(min(1.0, t / 0.35), overshoot=0.6)
+        angle = 90.0 * max(0.0, min(1.05, p))
+        rotated = drawn.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+        floor_y = min(height * 0.97, bottom_y + (height * 0.04) * min(1.0, p))
+        return rotated, cx, floor_y
+
+    if action == "kneel":
+        # Drop lower onto knees with a pleading forward tilt
+        p = min(1.0, t / 0.30)
+        angle = 16.0 * p
+        rotated = drawn.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx, bottom_y + (0.16 * height) * p
+
+    if action == "hop":
+        hop = abs(math.sin(2.0 * math.pi * t * 2.6)) * (0.09 * height)
+        return drawn, cx, bottom_y - hop
+
+    if action == "nod":
+        angle = 7.0 * abs(math.sin(2.0 * math.pi * t * 2.4))
+        bob = abs(math.sin(2.0 * math.pi * t * 2.4)) * (0.018 * height)
+        rotated = drawn.rotate(-angle, expand=True, resample=Image.Resampling.BICUBIC)
+        return rotated, cx, bottom_y + bob
+
+    if action == "shake_head":
+        dx = math.sin(2.0 * math.pi * t * 6.5) * (0.025 * width)
+        return drawn, cx + dx, bottom_y
+
+    return drawn, cx, bottom_y
+
+
 def _apply_gloom_tint(sprite: Image.Image) -> Image.Image:
     """Slightly darken & cool-tint a character sprite when ``gloom`` FX is active."""
     alpha = sprite.getchannel("A")
@@ -704,15 +785,8 @@ def iter_composite_frames(
 
     custom_overlay_img: Image.Image | None = None
     overlay_name = (spec.overlay or "none").strip()
-    if overlay_name not in (
-        "none",
-        "halftone",
-        "speed_lines",
-        "spotlight",
-        "grayscale",
-        "vignette",
-        "impact_red",
-    ):
+    custom_only = (spec.fx_mode or "all") == "custom_only"
+    if overlay_name and overlay_name != "none":
         raw_ov = resolve_custom_fx_bytes(
             overlay_name,
             project_fx_urls=spec.fx_urls,
@@ -725,6 +799,7 @@ def iter_composite_frames(
     black = Image.new("RGBA", (width, height), (0, 0, 0, 255))
     white = Image.new("RGBA", (width, height), (255, 255, 255, 255))
     rig_mouth_tracks = _rig_mouth_tracks(rms_levels, spec.cues, fps) if rig_cache else {}
+    total_sec = frames / max(1, fps)
 
     for frame_idx in range(frames):
         t = frame_idx / fps
@@ -802,7 +877,12 @@ def iter_composite_frames(
                     cx += math.sin(frame_idx * 1.6 + layer_idx) * (0.0025 * width)
                     bottom_y += math.cos(frame_idx * 2.0 + layer_idx) * (0.0018 * height)
 
-            if "gloom" in layer.fx:
+            if layer.action and layer.action != "none":
+                drawn, cx, bottom_y = _apply_sprite_action(
+                    drawn, layer.action, t, total_sec, cx, bottom_y, width, height
+                )
+
+            if not custom_only and "gloom" in layer.fx:
                 drawn = _apply_gloom_tint(drawn)
 
             paste_x = round(cx - drawn.width / 2)
@@ -834,31 +914,35 @@ def iter_composite_frames(
             if not bbox or not layer.fx:
                 continue
             for fx_name in layer.fx:
+                cimg = custom_char_fx.get(fx_name)
+                if custom_only and cimg is None:
+                    continue
                 _draw_char_fx(
                     canvas,
                     fx_name,
                     bbox,
                     t,
-                    custom_img=custom_char_fx.get(fx_name),
+                    custom_img=cimg,
                 )
 
         # Full-screen atmosphere / gag overlay
-        if overlay_name == "halftone":
-            canvas.alpha_composite(_halftone_overlay(width, height))
-        elif overlay_name == "speed_lines":
-            canvas.alpha_composite(_speed_lines_overlay(width, height, (frame_idx // 2) % 8))
-        elif overlay_name == "vignette":
-            canvas.alpha_composite(_vignette_overlay(width, height))
-        elif overlay_name == "spotlight":
-            focus_x = active_speaker_x if active_speaker_x is not None else width * 0.5
-            bucket = max(2, min(8, round(10.0 * focus_x / max(1, width))))
-            canvas.alpha_composite(_spotlight_overlay(width, height, bucket))
-        elif overlay_name == "grayscale":
-            canvas = _apply_grayscale_wash(canvas)
-        elif overlay_name == "impact_red":
-            canvas.alpha_composite(_impact_red_overlay(width, height, (frame_idx // 3) % 6))
-        elif custom_overlay_img is not None:
+        if custom_overlay_img is not None:
             canvas.alpha_composite(custom_overlay_img)
+        elif not custom_only:
+            if overlay_name == "halftone":
+                canvas.alpha_composite(_halftone_overlay(width, height))
+            elif overlay_name == "speed_lines":
+                canvas.alpha_composite(_speed_lines_overlay(width, height, (frame_idx // 2) % 8))
+            elif overlay_name == "vignette":
+                canvas.alpha_composite(_vignette_overlay(width, height))
+            elif overlay_name == "spotlight":
+                focus_x = active_speaker_x if active_speaker_x is not None else width * 0.5
+                bucket = max(2, min(8, round(10.0 * focus_x / max(1, width))))
+                canvas.alpha_composite(_spotlight_overlay(width, height, bucket))
+            elif overlay_name == "grayscale":
+                canvas = _apply_grayscale_wash(canvas)
+            elif overlay_name == "impact_red":
+                canvas.alpha_composite(_impact_red_overlay(width, height, (frame_idx // 3) % 6))
 
         if spec.transition_in == "fade_black" and t < TRANSITION_SEC:
             alpha = max(0.0, min(1.0, t / TRANSITION_SEC))

@@ -68,7 +68,11 @@ class RenderInput:
 
 
 def _read_timeline(
-    connection: Connection, episode_id: UUID, *, library_dir: str = "/data/library"
+    connection: Connection,
+    episode_id: UUID,
+    *,
+    library_dir: str = "/data/library",
+    fx_mode: str = "custom_only",
 ) -> RenderInput:
     episode = connection.execute(
         select(
@@ -291,6 +295,7 @@ def _read_timeline(
                         part_motion=motion,
                         anchor=raw_layer.get("anchor") or "auto",
                         steady=raw_layer.get("steady") is True,
+                        action=str(raw_layer.get("action") or "none"),
                         fx=tuple(
                             str(f).strip() for f in (raw_layer.get("fx") or []) if str(f).strip()
                         ),
@@ -323,6 +328,7 @@ def _read_timeline(
                 prop_urls=prop_urls,
                 fx_urls=fx_urls,
                 library_dir=library_dir,
+                fx_mode=fx_mode,
             )
 
         timeline.append(
@@ -440,12 +446,14 @@ class RenderWorker:
         *,
         final_review_enabled: bool = False,
         library_dir: str = "/data/library",
+        fx_mode: str = "custom_only",
     ):
         self.engine = engine
         self.storage = storage
         self.renderer = renderer
         self.final_review_enabled = final_review_enabled
         self.library_dir = library_dir
+        self.fx_mode = fx_mode
 
     def _read_asset(self, url: str) -> bytes:
         try:
@@ -471,7 +479,9 @@ class RenderWorker:
         self, task_id: UUID, episode_id: UUID, editing: bool = False
     ) -> tuple[RenderInput, RenderResult]:
         with self.engine.connect() as connection:
-            source = _read_timeline(connection, episode_id, library_dir=self.library_dir)
+            source = _read_timeline(
+                connection, episode_id, library_dir=self.library_dir, fx_mode=self.fx_mode
+            )
         prefix = f"projects/{source.project_id}/episodes/{source.episode_no:03d}/renders/{task_id}"
         with TemporaryDirectory(prefix="drama-render-") as workdir:
             needs_m8 = (

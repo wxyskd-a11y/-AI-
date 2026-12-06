@@ -18,7 +18,7 @@ from app.models.tables import episodes, projects, shots, utcnow
 from app.project_config import prompt_settings, shot_count_range
 from app.providers.llm.base import LLMProvider
 from app.rules import finalize_shots, high_limit, validate_storyboard_shape
-from app.services import prompts
+from app.services import fx_library, prompts
 from app.services.media_coordination import require_no_render, require_no_video
 from app.services.schema_hint import build_schema_hint
 from app.services.script_service import (
@@ -28,6 +28,10 @@ from app.services.script_service import (
     get_episode,
     get_project,
 )
+
+
+class ScriptReviewRequired(Exception):
+    """Raised when storyboard splitting requires human script approval first."""
 
 
 def _storyboard_literal_checker(
@@ -80,12 +84,24 @@ def _stats(shot_list: list[Shot]) -> dict:
     }
 
 
-def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) -> StoryboardOutcome:
+def split_storyboard(
+    engine: Engine,
+    provider: LLMProvider,
+    episode_id: UUID,
+    *,
+    require_approved: bool = False,
+    library_dir: str = "/data/library",
+) -> StoryboardOutcome:
     episode = get_episode(engine, episode_id)
     if episode is None:
         raise NotFound(f"剧集不存在：{episode_id}")
     if not episode.get("script_json"):
         raise ValueError(f"第 {episode['episode_no']} 集还没有剧本，请先调用 /script/episode")
+    if require_approved and (episode.get("script_review_status") or "pending") != "approved":
+        raise ScriptReviewRequired(
+            f"第 {episode['episode_no']} 集剧本尚未通过人工审查与改写，"
+            f"请先打开 /script-review?episode_id={episode_id} 审改并点击通过"
+        )
 
     project = get_project(engine, episode["project_id"])
     if project is None:  # pragma: no cover - FK guarantees this
@@ -96,6 +112,10 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
     _, shot_max = shot_count_range(duration)
     render_style = project.get("render_style") or "full_image"
     template = "storyboard_puppet" if render_style == "puppet" else "storyboard"
+    local_lib = fx_library.list_local_library(library_dir)
+    available_fx = "、".join(local_lib["fx"]) if local_lib["fx"] else "无（请留空）"
+    all_props = sorted(set(fx_library.BUILTIN_PROPS) | set(local_lib["props"]))
+    available_props = "、".join(all_props)
     prompt = prompts.render(
         template,
         DRAMA_TITLE=project["title"],
@@ -103,6 +123,8 @@ def split_storyboard(engine: Engine, provider: LLMProvider, episode_id: UUID) ->
         CHARACTERS=prompts.characters_block(cast),
         SCRIPT_JSON=episode["script_json"],
         MAX_HIGH=high_limit(shot_max),
+        AVAILABLE_CUSTOM_FX=available_fx,
+        AVAILABLE_PROPS=available_props,
         **prompt_settings(project["aspect_ratio"], duration),
         SHOT_SIZES=", ".join(
             [

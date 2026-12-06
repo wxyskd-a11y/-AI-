@@ -20,11 +20,12 @@
   - `scale`：0.8～1.3（特写独镜可用 1.15～1.25）
   - `enter`：`none / slide_left / slide_right / rise`（新出场或突然凑近时用滑入/升起）
   - `anchor`：`auto`（或 `stand` / `flush`）
-  - `fx`（可选 0～2 个漫画头顶/情绪特效）：`anger`（生气青筋）/ `sweat`（冷汗）/ `shock`（惊叹闪电）/ `sparkle`（装逼闪光）/ `gloom`（社死黑线+角色变暗）/ `question`（问号）/ `heart`（爱心）
+  - `action`（立绘动态演出，必须忠实承接剧本中标出的动作！）：`none`（静止站立）/ `spin`（激动狂喜原地旋转）/ `wobble_spin`（激昂左右摇摆）/ `dash`（乱跑快速左右移动）/ `run_away`（连夜逃跑冲出画面）/ `lie_down`（跪下崩溃/躺平横放 90 度）/ `kneel`（滑跪求饶）/ `hop`（开心原地蹦跳）/ `nod`（认真点头）/ `shake_head`（疯狂摇头否认）
+  - `fx`（仅允许使用用户自定义特效库里的名称，当前可用：{{AVAILABLE_CUSTOM_FX}}；若为“无”则一律填 `[]`，严禁编造或使用内置漫画图标）
 - `dialogue` 每句含 `{speaker, text, emotion, expression}`，`expression` 取上面 9 类标准表情之一，单句不超过 18 字；**必须原样保留剧本台词中的关键梗句与专有名词，严禁改写、删减或替换成同义词**。
 - `transition_in` 取 `cut / fade_black / flash`（开场可用 `fade_black`，震惊/反转包袱可用 `flash`，日常对切用 `cut`）。
-- `overlay`（全屏氛围/吐槽特效）：`none` / `halftone`（日常半调网点）/ `speed_lines`（高燃吐槽集中线）/ `spotlight`（聚光灯公开处刑）/ `grayscale`（社死/精神过载黑白失色）/ `vignette`（压迫感暗角）/ `impact_red`（红闪警报）。
-- `props`（可选 0～3 个透明道具贴图，增强演艺感）：每项 `{key, target, slot, scale, enter, z_order}`；内置常用道具 `key` 包括 `墨镜 / 红章档案 / 平板 / 薯片 / 问号牌 / 麦克风 / 卡尔顿`，`target` 填挂靠的角色名（或省略放屏幕），`slot` 取 `head / eyes / hand / side_left / side_right / foreground / center`，`enter` 取 `pop / drop / slide_left / slide_right / slide_up`，`z_order` 取 `front` 或 `back`。
+- `overlay`（仅允许使用用户自定义特效库里的名称，当前可用：{{AVAILABLE_CUSTOM_FX}}；若为“无”则一律填 `"none"`，严禁使用 `halftone/speed_lines` 等内置程序特效）。
+- `props`（可选 0～3 个透明道具贴图，当前可用：{{AVAILABLE_PROPS}}）：每项 `{key, target, slot, scale, enter, z_order}`，`target` 填挂靠的角色名（或省略放屏幕），`slot` 取 `head / eyes / hand / side_left / side_right / foreground / center`，`enter` 取 `pop / drop / slide_left / slide_right / slide_up`，`z_order` 取 `front` 或 `back`。
 - `sfx` 可选 0～2 个内置搞笑音效 key：`pop / boing / shock / sparkle / whoosh / bonk`（滑入配 `boing`，震惊配 `shock`，亮闪闪配 `sparkle`，吐槽配 `bonk`）。
 - `scene`、`shot_size`（{{SHOT_SIZES}}）、`camera_move`、`motion_preset`（{{MOTION_PRESETS}}）、`visual_prompt`（60～120 字，无文字、{{COMPOSITION}}）、`importance`（high 不超过 20%，最多 {{MAX_HIGH}} 镜）、`render_mode`、`tags` 照常填写。
 

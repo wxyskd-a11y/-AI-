@@ -11,11 +11,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-from app.models.script import CharacterLayer, PropLayer, Shot
-from app.models.tables import episodes, metadata, projects, shots, utcnow
+from app.models.script import Beat, CharacterLayer, PropLayer, Shot
+from app.models.tables import characters, episodes, metadata, projects, shots, utcnow
 from app.providers.image.png import make_png
 from app.providers.storage.base import ObjectStorage
 from app.routers.puppet import router as puppet_router
+from app.routers.script import router as script_router
+from app.routers.storyboard import router as storyboard_router
 from app.services import compositor, fx_library
 from app.services.compositor import PropLayerSpec, PuppetLayerSpec, PuppetShotSpec
 
@@ -237,3 +239,231 @@ def test_prop_fx_upload_and_library_endpoints(tmp_path: Path):
     assert r_patch.json()["overlay"] == "spotlight"
     assert r_patch.json()["props"][0]["key"] == "红章档案"
     assert fx_library.render_builtin_prop_png("墨镜") is not None
+
+
+def test_sprite_actions_and_custom_only_fx_mode(tmp_path: Path):
+    assert CharacterLayer(character="莫菲丝", action="立绘旋转").action == "spin"
+    assert CharacterLayer(character="能天使", action="快速乱跑").action == "dash"
+    assert CharacterLayer(character="博士", action="跪下横放").action == "lie_down"
+    assert (
+        Beat(
+            type="dialogue", speaker="莫菲丝", text="我没有！", emotion="慌张", action="跪下横放"
+        ).action
+        == "跪下横放"
+    )
+
+    bg_bytes = make_png(320, 180, "bg-action")
+    sprite_bytes = make_png(100, 200, "sprite-action")
+    assets_map = {"s3://b/bg.png": bg_bytes, "s3://b/sp.png": sprite_bytes}
+
+    # In custom_only mode, built-in overlay/char FX match overlay="none", fx=()
+    clean_spec = PuppetShotSpec(
+        background_url="s3://b/bg.png",
+        layers=(
+            PuppetLayerSpec(
+                character="莫菲丝",
+                position="center",
+                view="front",
+                default_expression="neutral",
+                scale=1.0,
+                enter="none",
+                flip=False,
+                sprites={("neutral", "base"): "s3://b/sp.png"},
+                steady=True,
+                action="none",
+                fx=(),
+            ),
+        ),
+        cues=(),
+        overlay="none",
+        library_dir=str(tmp_path),
+        fx_mode="custom_only",
+    )
+    ignored_builtin_spec = PuppetShotSpec(
+        background_url="s3://b/bg.png",
+        layers=(
+            PuppetLayerSpec(
+                character="莫菲丝",
+                position="center",
+                view="front",
+                default_expression="neutral",
+                scale=1.0,
+                enter="none",
+                flip=False,
+                sprites={("neutral", "base"): "s3://b/sp.png"},
+                steady=True,
+                action="none",
+                fx=("anger", "gloom"),
+            ),
+        ),
+        cues=(),
+        overlay="speed_lines",
+        library_dir=str(tmp_path),
+        fx_mode="custom_only",
+    )
+    f_clean = compositor.composite_frames(clean_spec, 2, 320, 180, 12, assets_map.__getitem__)
+    f_ign = compositor.composite_frames(
+        ignored_builtin_spec, 2, 320, 180, 12, assets_map.__getitem__
+    )
+    assert f_clean[0].tobytes() == f_ign[0].tobytes()
+
+    # Every sprite action renders cleanly even with steady=True
+    for act in (
+        "spin",
+        "wobble_spin",
+        "dash",
+        "run_away",
+        "lie_down",
+        "kneel",
+        "hop",
+        "nod",
+        "shake_head",
+    ):
+        act_spec = PuppetShotSpec(
+            background_url="s3://b/bg.png",
+            layers=(
+                PuppetLayerSpec(
+                    character="莫菲丝",
+                    position="center",
+                    view="front",
+                    default_expression="neutral",
+                    scale=1.0,
+                    enter="none",
+                    flip=False,
+                    sprites={("neutral", "base"): "s3://b/sp.png"},
+                    steady=True,
+                    action=act,
+                ),
+            ),
+            cues=(),
+            overlay="none",
+            library_dir=str(tmp_path),
+            fx_mode="custom_only",
+        )
+        frames = compositor.composite_frames(act_spec, 4, 320, 180, 12, assets_map.__getitem__)
+        assert len(frames) == 4
+        assert frames[-1].size == (320, 180)
+        assert frames[-1].tobytes() != f_clean[0].tobytes()
+
+
+def test_human_script_review_rewrite_and_storyboard_gate():
+    engine = _sqlite_engine()
+    project_id = uuid4()
+    episode_id = uuid4()
+    stamp = utcnow()
+    with engine.begin() as conn:
+        conn.execute(
+            projects.insert().values(
+                id=project_id,
+                title="审稿测试",
+                genre="二创",
+                premise="测试人工审改门禁",
+                episode_count=1,
+                status="scripted",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        conn.execute(
+            characters.insert().values(
+                id=uuid4(),
+                project_id=project_id,
+                name="莫菲丝",
+                role="主角",
+                personality="优雅",
+                appearance_prompt="长发术师装扮，手拿召唤物",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+        conn.execute(
+            episodes.insert().values(
+                id=episode_id,
+                project_id=project_id,
+                episode_no=1,
+                title="第1集",
+                script_json={
+                    "episode_no": 1,
+                    "scenes": [
+                        {
+                            "scene_no": 1,
+                            "location": "演习场",
+                            "time_of_day": "日",
+                            "summary": "莫菲丝在演习场被迫害的开场。",
+                            "beats": [
+                                {"type": "action", "text": "莫菲丝优雅登场。"},
+                                {
+                                    "type": "dialogue",
+                                    "speaker": "莫菲丝",
+                                    "text": "优雅，要优雅。",
+                                    "emotion": "得意",
+                                    "action": "立绘旋转",
+                                },
+                            ],
+                        }
+                    ],
+                },
+                script_review_status="pending",
+                status="scripted",
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+
+    app = FastAPI()
+    app.include_router(script_router)
+    app.include_router(storyboard_router)
+    app.state.engine = engine
+    app.state.provider = object()
+    client = TestClient(app)
+
+    # HTML review UI loads
+    r_html = client.get("/script-review")
+    assert r_html.status_code == 200
+    assert "剧本人工审查与改写台" in r_html.text
+
+    # Read script view
+    r_get = client.get(f"/episodes/{episode_id}/script")
+    assert r_get.status_code == 200
+    assert r_get.json()["script_review_status"] == "pending"
+    assert r_get.json()["scenes"][0]["beats"][1]["action"] == "立绘旋转"
+
+    # Storyboard split blocked with 409 when require_approved=True
+    r_blocked = client.post(
+        "/storyboard/split",
+        json={"episode_id": str(episode_id), "require_approved": True},
+    )
+    assert r_blocked.status_code == 409
+    assert r_blocked.json()["detail"]["code"] == "SCRIPT_REVIEW_REQUIRED"
+
+    # Human rewrites script with new action annotation and approves
+    r_put = client.put(
+        f"/episodes/{episode_id}/script",
+        json={
+            "scenes": [
+                {
+                    "scene_no": 1,
+                    "location": "演习场",
+                    "time_of_day": "日",
+                    "summary": "人工改写：莫菲丝当场滑跪横放。",
+                    "beats": [
+                        {"type": "action", "text": "凯尔希拿出档案。"},
+                        {
+                            "type": "dialogue",
+                            "speaker": "莫菲丝",
+                            "text": "别念了！我的优雅全毁了！",
+                            "emotion": "慌张",
+                            "action": "跪下横放",
+                        },
+                    ],
+                }
+            ],
+            "review_notes": "已改为跪下横放动作",
+            "approve": True,
+        },
+    )
+    assert r_put.status_code == 200, r_put.text
+    body = r_put.json()
+    assert body["script_review_status"] == "approved"
+    assert body["script_review_notes"] == "已改为跪下横放动作"
+    assert body["scenes"][0]["beats"][1]["action"] == "跪下横放"

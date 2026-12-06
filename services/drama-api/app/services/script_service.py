@@ -17,8 +17,10 @@ from sqlalchemy import Engine, delete, select, update
 from app.models.script import (
     Character,
     EpisodeScript,
+    EpisodeScriptViewResponse,
     OutlineOut,
     OutlineRequest,
+    Scene,
     UsageModel,
 )
 from app.models.tables import characters, episodes, projects, utcnow
@@ -31,6 +33,7 @@ from app.rules import (
     validate_script,
 )
 from app.services import prompts
+from app.services.media_coordination import require_no_render, require_no_video
 from app.services.schema_hint import build_schema_hint
 
 CHARACTER_MIN = 3
@@ -90,16 +93,9 @@ def _literal_checker(
     def check(script: EpisodeScript) -> None:
         base(script)
         dialogue = [
-            beat.text
-            for scene in script.scenes
-            for beat in scene.beats
-            if beat.type == "dialogue"
+            beat.text for scene in script.scenes for beat in scene.beats if beat.type == "dialogue"
         ]
-        missing = [
-            literal
-            for literal in literals
-            if not any(literal in text for text in dialogue)
-        ]
+        missing = [literal for literal in literals if not any(literal in text for text in dialogue)]
         if missing:
             joined = "、".join(f"「{item}」" for item in missing)
             raise ValueError(
@@ -382,9 +378,7 @@ def generate_episode_script(
         max_tokens=episode_max_tokens,
         purpose="episode",
         meta={"episode_id": str(episode_id)},
-        validator=_literal_checker(
-            _required_literals(project.get("style_notes")), validate_script
-        ),
+        validator=_literal_checker(_required_literals(project.get("style_notes")), validate_script),
     )
 
     script: EpisodeScript = result.data  # type: ignore[assignment]
@@ -396,7 +390,13 @@ def generate_episode_script(
         connection.execute(
             update(episodes)
             .where(episodes.c.id == episode_id)
-            .values(script_json=payload, status="scripted", updated_at=utcnow())
+            .values(
+                script_json=payload,
+                script_review_status="pending",
+                script_approved_at=None,
+                status="scripted",
+                updated_at=utcnow(),
+            )
         )
         connection.execute(
             update(projects)
@@ -413,6 +413,122 @@ def generate_episode_script(
         attempts=result.attempts,
         warnings=warnings,
     )
+
+
+def _build_script_view(project: dict, episode: dict, cast: list[dict]) -> EpisodeScriptViewResponse:
+    raw = episode.get("script_json") or {}
+    scenes = [Scene.model_validate(item) for item in (raw.get("scenes") or [])]
+    approved_at = episode.get("script_approved_at")
+    return EpisodeScriptViewResponse(
+        episode_id=episode["id"],
+        project_id=project["id"],
+        drama_title=project["title"],
+        episode_no=int(episode["episode_no"]),
+        episode_title=episode.get("title") or "",
+        status=episode["status"],
+        script_review_status=episode.get("script_review_status") or "pending",
+        script_review_notes=episode.get("script_review_notes"),
+        script_approved_at=approved_at.isoformat() if approved_at else None,
+        characters=[row["name"] for row in cast],
+        scenes=scenes,
+        review_url=f"/script-review?episode_id={episode['id']}",
+    )
+
+
+def get_episode_script_view(engine: Engine, episode_id: UUID) -> EpisodeScriptViewResponse:
+    episode = get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    project = get_project(engine, episode["project_id"])
+    if project is None:
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+    cast = get_characters(engine, project["id"])
+    return _build_script_view(project, episode, cast)
+
+
+def update_episode_script(
+    engine: Engine,
+    episode_id: UUID,
+    scenes: list[Scene],
+    *,
+    review_notes: str | None = None,
+    approve: bool = True,
+) -> EpisodeScriptViewResponse:
+    episode = get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    project = get_project(engine, episode["project_id"])
+    if project is None:
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+
+    normalized_scenes = [
+        sc.model_copy(update={"scene_no": idx + 1}) for idx, sc in enumerate(scenes)
+    ]
+    script = EpisodeScript(episode_no=int(episode["episode_no"]), scenes=normalized_scenes)
+    payload = script.model_dump(mode="json")
+    stamp = utcnow()
+    review_status = "approved" if approve else "pending"
+    approved_at = stamp if approve else None
+
+    with engine.begin() as connection:
+        connection.execute(
+            select(episodes.c.id).where(episodes.c.id == episode_id).with_for_update()
+        ).scalar_one()
+        require_no_render(connection, episode_id)
+        require_no_video(connection, episode_id)
+        updated = (
+            connection.execute(
+                update(episodes)
+                .where(episodes.c.id == episode_id)
+                .values(
+                    script_json=payload,
+                    script_review_status=review_status,
+                    script_review_notes=review_notes,
+                    script_approved_at=approved_at,
+                    status="scripted" if episode["status"] == "draft" else episode["status"],
+                    updated_at=stamp,
+                )
+                .returning(episodes)
+            )
+            .mappings()
+            .one()
+        )
+    cast = get_characters(engine, project["id"])
+    return _build_script_view(project, dict(updated), cast)
+
+
+def approve_episode_script(
+    engine: Engine, episode_id: UUID, *, review_notes: str | None = None
+) -> EpisodeScriptViewResponse:
+    episode = get_episode(engine, episode_id)
+    if episode is None:
+        raise NotFound(f"剧集不存在：{episode_id}")
+    if not episode.get("script_json"):
+        raise ValueError("该剧集尚未生成剧本，请先调用 /script/episode")
+    project = get_project(engine, episode["project_id"])
+    if project is None:
+        raise NotFound(f"项目不存在：{episode['project_id']}")
+    stamp = utcnow()
+    with engine.begin() as connection:
+        values: dict[str, object] = {
+            "script_review_status": "approved",
+            "script_approved_at": stamp,
+            "updated_at": stamp,
+        }
+        if review_notes is not None:
+            values["script_review_notes"] = review_notes
+        updated = (
+            connection.execute(
+                update(episodes)
+                .where(episodes.c.id == episode_id)
+                .values(**values)
+                .returning(episodes)
+            )
+            .mappings()
+            .one()
+        )
+    cast = get_characters(engine, project["id"])
+    return _build_script_view(project, dict(updated), cast)
 
 
 def _character_models(cast: list[dict]) -> list[Character]:

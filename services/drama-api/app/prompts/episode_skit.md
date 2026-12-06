@@ -28,6 +28,8 @@
 - 每场 10～20 个 `beats`，`type` 为 dialogue 或 action。
 - **篇幅按目标时长写满**：本集目标 {{TARGET_DURATION_SEC}} 秒，所有 `dialogue.text` 加起来**不少于 {{DIALOGUE_MIN_CHARS}} 字**。不够就是没写完，把理由升级、把围观人数加上去，不要靠注水复述。
 - **台词极简紧凑**：单句尽量 **6～18 字**（硬上限 22 字，超了就拆成两句，宁可多一句也不要一句长），一问一答接得住、有节奏反差；避免长篇大论。要靠句数多、来回快撑长度，不靠长句子。
+- **必须标清角色动作（方便人工审改与下游立绘演出）**：
+  - 除独立 `type: "action"` 动作描写外，每句有明显肢体/搞笑演出的 `dialogue` 也必须在 `action` 字段标出具体立绘动作（例如：`立绘旋转`、`快速乱跑`、`连夜逃跑`、`跪下横放`、`滑跪求饶`、`原地蹦跳`、`疯狂摇头`、`左右摇摆`、`点头`、`甩出档案`）；无特殊动作时可填 `null`。
 - `emotion` 用明确的情绪词（如：开心、得意、生气、委屈、震惊、害羞、思考、慌张、平静），方便下游直接对应角色官方立绘表情切换。
 - 开头前 2 句立刻抛反常点或笑点；中段逐步升级荒诞感；结尾干脆利落收在包袱或呼应开头上。
 
@@ -35,4 +37,4 @@
 {{EPISODE_SCHEMA}}
 
 ## 输出样例（仅示范结构）
-{"episode_no":1,"scenes":[{"scene_no":1,"location":"花园入口","time_of_day":"日","summary":"小刻热情递上蜜饼，搭档怀疑中招。","beats":[{"type":"action","text":"小刻从画面右侧欢快滑入，高举一块金黄蜜饼","emotion":null,"speaker":null},{"type":"dialogue","speaker":"小刻","text":"要吃一个蜜饼吗！","emotion":"开心"}]}]}
+{"episode_no":1,"scenes":[{"scene_no":1,"location":"花园入口","time_of_day":"日","summary":"小刻热情递上蜜饼，搭档怀疑中招。","beats":[{"type":"action","text":"小刻从画面右侧欢快滑入，高举一块金黄蜜饼","emotion":null,"speaker":null,"action":null},{"type":"dialogue","speaker":"小刻","text":"要吃一个蜜饼吗！","emotion":"开心","action":"原地蹦跳"}]}]}

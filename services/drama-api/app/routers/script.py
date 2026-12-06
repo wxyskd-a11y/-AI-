@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
 
 from app.models.http import ErrorResponse
 from app.models.script import (
     EpisodeIdRequest,
     EpisodeRef,
     EpisodeResponse,
+    EpisodeScriptViewResponse,
     OutlineRequest,
     OutlineResponse,
+    ScriptApproveRequest,
+    ScriptUpdateRequest,
 )
 from app.providers.llm.base import LLMExhaustedError
 from app.services import script_service
+from app.services.media_coordination import EpisodeBusy
+from app.services.script_review_ui import SCRIPT_REVIEW_HTML
 from app.services.script_service import NotFound
 
 router = APIRouter(tags=["script"])
@@ -121,3 +129,89 @@ def create_episode(payload: EpisodeIdRequest, request: Request) -> EpisodeRespon
         attempts=outcome.attempts,
         warnings=outcome.warnings,
     )
+
+
+@router.get(
+    "/episodes/{episode_id}/script",
+    response_model=EpisodeScriptViewResponse,
+    summary="查看本集剧本（含台词、动作标注与人工审查状态）",
+    responses={404: {"model": ErrorResponse}},
+)
+def read_episode_script(episode_id: UUID, request: Request) -> EpisodeScriptViewResponse:
+    try:
+        return script_service.get_episode_script_view(_engine(request), episode_id)
+    except NotFound as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
+        ) from exc
+
+
+@router.put(
+    "/episodes/{episode_id}/script",
+    response_model=EpisodeScriptViewResponse,
+    summary="人工改写本集剧本（修改台词与动作标注，并默认标记审查通过）",
+    responses={
+        400: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+    },
+)
+def rewrite_episode_script(
+    episode_id: UUID, payload: ScriptUpdateRequest, request: Request
+) -> EpisodeScriptViewResponse:
+    try:
+        return script_service.update_episode_script(
+            _engine(request),
+            episode_id,
+            payload.scenes,
+            review_notes=payload.review_notes,
+            approve=payload.approve,
+        )
+    except NotFound as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
+        ) from exc
+    except EpisodeBusy as exc:
+        raise HTTPException(
+            status_code=409, detail={"code": "EPISODE_BUSY", "message": str(exc)}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)}
+        ) from exc
+
+
+@router.post(
+    "/episodes/{episode_id}/script/approve",
+    response_model=EpisodeScriptViewResponse,
+    summary="确认人工审查通过本集剧本，放行进入拆镜阶段",
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}},
+)
+def approve_episode_script(
+    episode_id: UUID,
+    request: Request,
+    payload: ScriptApproveRequest | None = None,
+) -> EpisodeScriptViewResponse:
+    try:
+        return script_service.approve_episode_script(
+            _engine(request),
+            episode_id,
+            review_notes=payload.review_notes if payload else None,
+        )
+    except NotFound as exc:
+        raise HTTPException(
+            status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail={"code": "INVALID_REQUEST", "message": str(exc)}
+        ) from exc
+
+
+@router.get(
+    "/script-review",
+    response_class=HTMLResponse,
+    summary="打开可视化剧本人工审查与改写台（支持编辑台词与动作标注）",
+)
+def script_review_page() -> HTMLResponse:
+    return HTMLResponse(SCRIPT_REVIEW_HTML)

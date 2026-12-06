@@ -182,6 +182,7 @@ def create_app() -> FastAPI:
                         storage,
                         final_review_enabled=reviewer is not None,
                         library_dir=settings.asset_library_dir,
+                        fx_mode=settings.fx_mode,
                     ),
                     VideoWorker(engine, storage, video_provider, app.state.call_logger),
                 ):

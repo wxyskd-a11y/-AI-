@@ -695,3 +695,15 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 - **全屏氛围/吐槽特效（`shots.overlay`）**：在 `none` / `halftone` 基础上新增 `speed_lines`（动态辐射集中线）、`spotlight`（追随说话人的聚光灯）、`grayscale`（黑白失色社死滤镜）、`vignette`（压迫暗角）、`impact_red`（红闪警报），并支持直接填自定义特效文件名叠层。
 - **道具图层（`shots.props`）**：支持 `z_order`（`front`/`back`）、角色部位锚点（`head`/`eyes`/`hand`/`side_left`/`side_right`/`foreground`/`center`）、入场动画（`pop`/`drop`/`slide_*`）与定时显隐（`start_sec`/`end_sec`）；查找顺序为「项目上传道具 → 本机共享库 `ASSET_LIBRARY_DIR/props/` → 内置程序化道具（墨镜/红章档案/平板/薯片/问号牌/麦克风/卡尔顿）」。
 - **接口与本机共享库**：新增 `PUT /projects/{id}/props/{key}`、`GET /projects/{id}/props`、`PUT /projects/{id}/fx/{key}`、`GET /library/assets`；Docker Compose 将 `./data` 挂载至 `drama-api:/data`，用户直接向本机 `data/library/props/` 或 `data/library/fx/` 放入透明 PNG 即可全项目生效。
+
+---
+
+## M10：仅自定义特效库模式、立绘动作演出与剧本人工审改门禁（`0017_script_review.sql`）
+
+- **仅自定义特效模式（`FX_MODE=custom_only`，默认开启）**：渲染与分镜只使用用户放入 `data/library/fx/` 或上传至 `PUT /projects/{id}/fx/{key}` 的透明特效图，自动屏蔽内置程序化滤镜与矢量漫画图标；如需重新启用内置特效可设 `FX_MODE=all`。
+- **立绘动态演出（`layers[].action`）**：新增 `spin`（激动原地 360° 旋转）、`wobble_spin`（左右摇摆）、`dash`（快速来回乱跑）、`run_away`（连夜逃跑冲出画面）、`lie_down`（跪下崩溃/躺平横放 90°）、`kneel`（滑跪求饶）、`hop`（原地蹦跳）、`nod`（点头）、`shake_head`（疯狂摇头），在 `steady=true` 下仍可独立执行。
+- **Gemini 动作标注与剧本人工审改门禁**：
+  - `Beat` 新增 `action` 字段，`episode_skit.md` / `episode.md` 要求 Gemini 在对白旁显式标出角色肢体与立绘动作；`storyboard_puppet.md` 将动作标注映射到 `layers[].action`。
+  - `0017_script_review.sql` 在 `episodes` 表新增 `script_review_status`（`pending`/`approved`）、`script_review_notes`、`script_approved_at`。
+  - 新增接口 `GET /episodes/{id}/script`、`PUT /episodes/{id}/script`（人工改写台词与动作并标记通过）、`POST /episodes/{id}/script/approve` 以及可视化网页审稿台 `GET /script-review?episode_id=<UUID>`。
+  - `POST /storyboard/split` 支持 `require_approved`（及全局 `REQUIRE_SCRIPT_APPROVAL`），未通过人工审改时返回 HTTP 409 `SCRIPT_REVIEW_REQUIRED`；`workflows/arknights-fan-episode.json` 默认 `require_script_review=true`，Gemini 写完剧本后自动暂停并输出 `/script-review` 审改链接。

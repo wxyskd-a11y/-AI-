@@ -8,16 +8,17 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.models.http import ErrorResponse
 from app.models.script import (
-    EpisodeIdRequest,
     EpisodeShotsResponse,
     ShotRead,
     StoryboardResponse,
+    StoryboardSplitRequest,
     StoryboardStats,
 )
 from app.providers.llm.base import LLMExhaustedError
 from app.services import script_service, storyboard_service
 from app.services.media_coordination import EpisodeBusy
 from app.services.script_service import NotFound
+from app.services.storyboard_service import ScriptReviewRequired
 
 router = APIRouter(tags=["storyboard"])
 
@@ -49,14 +50,28 @@ def _storyboard_provider(request: Request):
         502: {"model": ErrorResponse},
     },
 )
-def split_storyboard(payload: EpisodeIdRequest, request: Request) -> StoryboardResponse:
+def split_storyboard(payload: StoryboardSplitRequest, request: Request) -> StoryboardResponse:
+    settings = getattr(request.app.state, "settings", None)
+    require_approved = payload.require_approved or bool(
+        getattr(settings, "require_script_approval", False)
+    )
+    library_dir = getattr(settings, "asset_library_dir", "/data/library")
     try:
         outcome = storyboard_service.split_storyboard(
-            _engine(request), _storyboard_provider(request), payload.episode_id
+            _engine(request),
+            _storyboard_provider(request),
+            payload.episode_id,
+            require_approved=require_approved,
+            library_dir=library_dir,
         )
     except NotFound as exc:
         raise HTTPException(
             status_code=404, detail={"code": "NOT_FOUND", "message": str(exc)}
+        ) from exc
+    except ScriptReviewRequired as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "SCRIPT_REVIEW_REQUIRED", "message": str(exc)},
         ) from exc
     except EpisodeBusy as exc:
         raise HTTPException(409, detail={"code": "EPISODE_BUSY", "message": str(exc)}) from exc

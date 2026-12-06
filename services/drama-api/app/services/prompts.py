@@ -34,9 +34,19 @@ def load(name: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+_OPTIONAL_DEFAULTS: dict[str, dict[str, str]] = {
+    "storyboard_puppet": {
+        "AVAILABLE_CUSTOM_FX": "无（请留空）",
+        "AVAILABLE_PROPS": "墨镜、红章档案、平板、薯片、问号牌、麦克风、卡尔顿",
+    }
+}
+
+
 def render(name: str, **variables: Any) -> str:
     """Render a template, raising :class:`PromptError` on missing variables."""
     template = load(name)
+    for k, default in _OPTIONAL_DEFAULTS.get(name, {}).items():
+        variables.setdefault(k, default)
     missing = sorted({m.group(1) for m in _PLACEHOLDER.finditer(template)} - set(variables))
     if missing:
         raise PromptError(f"模板 {name} 缺少变量：{', '.join(missing)}")
