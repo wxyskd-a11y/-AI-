@@ -700,7 +700,7 @@ M7 为项目增加 `render_style="puppet"` 分层合成模式，用于生产「�
 
 ## M10：仅自定义特效库模式、立绘动作演出与剧本人工审改门禁（`0017_script_review.sql`）
 
-- **仅自定义特效模式（`FX_MODE=custom_only`，默认开启）**：渲染与分镜只使用用户放入 `data/library/fx/` 或上传至 `PUT /projects/{id}/fx/{key}` 的透明特效图，自动屏蔽内置程序化滤镜与矢量漫画图标；如需重新启用内置特效可设 `FX_MODE=all`。
+- **统一贴纸素材库（道具与特效合一）**：本机 `data/library/stickers/`（向下兼容旧 `props/` 与 `fx/`）与 `PUT/GET /projects/{id}/stickers/{key}` 统一管理所有透明 PNG/WEBP 道具与特效；同一素材放 `slot="fullscreen"` 即全屏特效、放 `slot="head"` 即头顶情绪特效、放 `slot="eyes"/"hand"/"side_*"` 即道具，并支持 `motion`（`none`/`pulse`/`float`/`shake`/`spin`）循环微动。在默认 `FX_MODE=custom_only` 下，仅使用用户素材库中的真实图片，不绘制内置程序矢量图。
 - **立绘动态演出（`layers[].action`）**：新增 `spin`（激动原地 360° 旋转）、`wobble_spin`（左右摇摆）、`dash`（快速来回乱跑）、`run_away`（连夜逃跑冲出画面）、`lie_down`（跪下崩溃/躺平横放 90°）、`kneel`（滑跪求饶）、`hop`（原地蹦跳）、`nod`（点头）、`shake_head`（疯狂摇头），在 `steady=true` 下仍可独立执行。
 - **Gemini 动作标注与剧本人工审改门禁**：
   - `Beat` 新增 `action` 字段，`episode_skit.md` / `episode.md` 要求 Gemini 在对白旁显式标出角色肢体与立绘动作；`storyboard_puppet.md` 将动作标注映射到 `layers[].action`。

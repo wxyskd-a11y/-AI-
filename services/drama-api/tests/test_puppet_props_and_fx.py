@@ -467,3 +467,64 @@ def test_human_script_review_rewrite_and_storyboard_gate():
     assert body["script_review_status"] == "approved"
     assert body["script_review_notes"] == "已改为跪下横放动作"
     assert body["scenes"][0]["beats"][1]["action"] == "跪下横放"
+
+
+def test_unified_stickers_library_fullscreen_and_motion(tmp_path: Path):
+    stickers_dir = tmp_path / "stickers"
+    stickers_dir.mkdir(parents=True)
+    (stickers_dir / "红光边框.png").write_bytes(make_png(64, 64, "red-frame"))
+    (stickers_dir / "大墨镜.png").write_bytes(make_png(64, 64, "shades"))
+
+    lib = fx_library.list_local_library(tmp_path)
+    assert set(lib["stickers"]) == {"红光边框", "大墨镜"}
+
+    layer_prop = PropLayer(key="红光边框", slot="全屏", motion="颤抖")
+    assert layer_prop.slot == "fullscreen"
+    assert layer_prop.motion == "shake"
+
+    # Shot accepts "stickers" alias cleanly
+    shot = Shot.model_validate(
+        {
+            "shot_no": 1,
+            "scene": "演习场",
+            "shot_size": "medium",
+            "camera_move": "固定",
+            "visual_prompt": "莫菲丝戴上统一素材库墨镜并叠加自定义全屏边框特效。",
+            "stickers": [{"key": "红光边框", "slot": "fullscreen", "motion": "pulse"}],
+        }
+    )
+    assert shot.props[0].key == "红光边框"
+    assert shot.props[0].slot == "fullscreen"
+
+    bg_bytes = make_png(320, 180, "bg-stick")
+    sp_bytes = make_png(100, 200, "sp-stick")
+    assets_map = {"s3://b/bg.png": bg_bytes, "s3://b/sp.png": sp_bytes}
+
+    # In custom_only mode: user sticker renders, while missing built-in "墨镜" is skipped
+    spec = PuppetShotSpec(
+        background_url="s3://b/bg.png",
+        layers=(
+            PuppetLayerSpec(
+                character="莫菲丝",
+                position="center",
+                view="front",
+                default_expression="neutral",
+                scale=1.0,
+                enter="none",
+                flip=False,
+                sprites={("neutral", "base"): "s3://b/sp.png"},
+                steady=True,
+            ),
+        ),
+        cues=(),
+        props=(
+            PropLayerSpec(key="红光边框", slot="fullscreen", motion="pulse"),
+            PropLayerSpec(key="大墨镜", target="莫菲丝", slot="eyes", motion="float"),
+            PropLayerSpec(key="墨镜", target="莫菲丝", slot="eyes"),
+        ),
+        library_dir=str(tmp_path),
+        fx_mode="custom_only",
+    )
+    frames = compositor.composite_frames(spec, 3, 320, 180, 12, assets_map.__getitem__)
+    assert len(frames) == 3
+    assert frames[0].size == (320, 180)

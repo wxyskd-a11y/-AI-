@@ -420,10 +420,50 @@ def upload_project_fx(
         raise _http_error(exc) from exc
 
 
+@router.put(
+    "/projects/{project_id}/stickers/{key}",
+    response_model=PropItem,
+    summary="统一上传透明底道具/特效贴图（既可铺全屏作特效，也可挂角色任意部位作道具）",
+    responses=_ERRORS,
+)
+def upload_project_sticker(
+    project_id: UUID, key: str, payload: PropUploadRequest, request: Request
+) -> PropItem:
+    try:
+        return puppet_assets.upload_project_sticker(
+            request.app.state.engine,
+            request.app.state.storage,
+            project_id,
+            key,
+            image_base64=payload.image_base64,
+            declared_content_type=payload.content_type,
+            auto_cutout=payload.auto_cutout,
+            outline_px=payload.outline_px,
+            trim_transparent=payload.trim_transparent,
+            cutout=getattr(request.app.state, "cutout", None),
+        )
+    except (NotFound, ValueError, StorageError) as exc:
+        raise _http_error(exc) from exc
+
+
+@router.get(
+    "/projects/{project_id}/stickers",
+    response_model=PropListResponse,
+    summary="查看项目已上传的全部统一道具/特效贴纸",
+    responses={404: {"model": ErrorResponse}},
+)
+def list_project_stickers(project_id: UUID, request: Request) -> PropListResponse:
+    try:
+        items = puppet_assets.list_project_props(request.app.state.engine, project_id)
+    except NotFound as exc:
+        raise _http_error(exc) from exc
+    return PropListResponse(project_id=project_id, props=items)
+
+
 @router.get(
     "/library/assets",
     response_model=LibraryAssetsResponse,
-    summary="查看内置漫画特效/道具以及本机素材库目录（props/ 与 fx/）中的自定义透明素材",
+    summary="查看本机统一贴纸素材库（stickers/ 及兼容 props/、fx/）与内置清单",
 )
 def list_library_assets(request: Request) -> LibraryAssetsResponse:
     settings = getattr(request.app.state, "settings", None)
@@ -431,6 +471,8 @@ def list_library_assets(request: Request) -> LibraryAssetsResponse:
     local = fx_library.list_local_library(library_dir)
     return LibraryAssetsResponse(
         library_dir=str(library_dir),
+        stickers_dir=f"{str(library_dir).rstrip('/')}/stickers",
+        local_stickers=local["stickers"],
         builtin_char_fx=list(fx_library.BUILTIN_CHAR_FX),
         builtin_overlays=list(fx_library.BUILTIN_OVERLAYS),
         builtin_props=list(fx_library.BUILTIN_PROPS),

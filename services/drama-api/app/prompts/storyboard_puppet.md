@@ -21,11 +21,16 @@
   - `enter`：`none / slide_left / slide_right / rise`（新出场或突然凑近时用滑入/升起）
   - `anchor`：`auto`（或 `stand` / `flush`）
   - `action`（立绘动态演出，必须忠实承接剧本中标出的动作！）：`none`（静止站立）/ `spin`（激动狂喜原地旋转）/ `wobble_spin`（激昂左右摇摆）/ `dash`（乱跑快速左右移动）/ `run_away`（连夜逃跑冲出画面）/ `lie_down`（跪下崩溃/躺平横放 90 度）/ `kneel`（滑跪求饶）/ `hop`（开心原地蹦跳）/ `nod`（认真点头）/ `shake_head`（疯狂摇头否认）
-  - `fx`（仅允许使用用户自定义特效库里的名称，当前可用：{{AVAILABLE_CUSTOM_FX}}；若为“无”则一律填 `[]`，严禁编造或使用内置漫画图标）
 - `dialogue` 每句含 `{speaker, text, emotion, expression}`，`expression` 取上面 9 类标准表情之一，单句不超过 18 字；**必须原样保留剧本台词中的关键梗句与专有名词，严禁改写、删减或替换成同义词**。
 - `transition_in` 取 `cut / fade_black / flash`（开场可用 `fade_black`，震惊/反转包袱可用 `flash`，日常对切用 `cut`）。
-- `overlay`（仅允许使用用户自定义特效库里的名称，当前可用：{{AVAILABLE_CUSTOM_FX}}；若为“无”则一律填 `"none"`，严禁使用 `halftone/speed_lines` 等内置程序特效）。
-- `props`（可选 0～3 个透明道具贴图，当前可用：{{AVAILABLE_PROPS}}）：每项 `{key, target, slot, scale, enter, z_order}`，`target` 填挂靠的角色名（或省略放屏幕），`slot` 取 `head / eyes / hand / side_left / side_right / foreground / center`，`enter` 取 `pop / drop / slide_left / slide_right / slide_up`，`z_order` 取 `front` 或 `back`。
+- `overlay`：默认填 `"none"`（如需全屏特效，请优先用下方统一的 `props` 贴纸并设 `slot: "fullscreen"`）。
+- `props`（统一道具/特效贴纸层，可选 0～3 个；**只允许使用用户素材库里实际存在的名称**，当前可用：{{AVAILABLE_STICKERS}}；若为“无”则一律填 `[]`，严禁编造）：
+  - 每项 `{key, target, slot, scale, enter, motion, z_order}`
+  - `slot`：`fullscreen`（铺满全屏作氛围/边框特效）/ `head`（挂角色头顶作情绪特效）/ `eyes` / `hand` / `side_left` / `side_right` / `foreground` / `center`（作道具）
+  - `target`：挂靠的角色名（全屏或放屏幕中央时省略）
+  - `enter`：`none / pop / drop / slide_left / slide_right / slide_up`
+  - `motion`（循环微动）：`none / pulse`（跳动缩放）/ `float`（漂浮）/ `shake`（颤抖）/ `spin`（旋转）
+  - `z_order`：`front` 或 `back`
 - `sfx` 可选 0～2 个内置搞笑音效 key：`pop / boing / shock / sparkle / whoosh / bonk`（滑入配 `boing`，震惊配 `shock`，亮闪闪配 `sparkle`，吐槽配 `bonk`）。
 - `scene`、`shot_size`（{{SHOT_SIZES}}）、`camera_move`、`motion_preset`（{{MOTION_PRESETS}}）、`visual_prompt`（60～120 字，无文字、{{COMPOSITION}}）、`importance`（high 不超过 20%，最多 {{MAX_HIGH}} 镜）、`render_mode`、`tags` 照常填写。
 

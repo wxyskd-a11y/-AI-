@@ -36,8 +36,7 @@ def load(name: str) -> str:
 
 _OPTIONAL_DEFAULTS: dict[str, dict[str, str]] = {
     "storyboard_puppet": {
-        "AVAILABLE_CUSTOM_FX": "无（请留空）",
-        "AVAILABLE_PROPS": "墨镜、红章档案、平板、薯片、问号牌、麦克风、卡尔顿",
+        "AVAILABLE_STICKERS": "无（请留空）",
     }
 }
 

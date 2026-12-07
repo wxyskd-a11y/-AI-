@@ -97,7 +97,11 @@ class ShotPuppetPatchRequest(BaseModel):
     transition_in: Transition | None = None
     overlay: OverlayKind | None = Field(default=None, max_length=40)
     sfx: list[str] | None = Field(default=None, max_length=4)
-    props: list[PropLayer] | None = Field(default=None, max_length=8)
+    props: list[PropLayer] | None = Field(
+        default=None,
+        max_length=8,
+        validation_alias=AliasChoices("props", "stickers"),
+    )
 
 
 class PropUploadRequest(BaseModel):
@@ -133,6 +137,8 @@ class FxItem(BaseModel):
 
 class LibraryAssetsResponse(BaseModel):
     library_dir: str
+    stickers_dir: str
+    local_stickers: list[str] = Field(default_factory=list)
     builtin_char_fx: list[str]
     builtin_overlays: list[str]
     builtin_props: list[str]

@@ -13,7 +13,7 @@ from itertools import pairwise
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.rig import PartMotion, PartName
 from app.project_config import (
@@ -310,8 +310,11 @@ _CHAR_FX_ALIASES = {
     "爱心": "heart",
     "心动": "heart",
 }
-PropSlot = Literal["head", "eyes", "hand", "side_left", "side_right", "foreground", "center"]
+PropSlot = Literal[
+    "head", "eyes", "hand", "side_left", "side_right", "foreground", "center", "fullscreen"
+]
 PropEnter = Literal["none", "pop", "drop", "slide_left", "slide_right", "slide_up"]
+StickerMotion = Literal["none", "pulse", "float", "shake", "spin"]
 _PROP_SLOT_ALIASES = {
     "头顶": "head",
     "头上": "head",
@@ -326,6 +329,10 @@ _PROP_SLOT_ALIASES = {
     "前景": "foreground",
     "居中": "center",
     "中间": "center",
+    "全屏": "fullscreen",
+    "满屏": "fullscreen",
+    "背景框": "fullscreen",
+    "边框": "fullscreen",
 }
 _PROP_ENTER_ALIASES = {
     "无": "none",
@@ -336,10 +343,25 @@ _PROP_ENTER_ALIASES = {
     "右滑": "slide_right",
     "升起": "slide_up",
 }
+_STICKER_MOTION_ALIASES = {
+    "无": "none",
+    "静止": "none",
+    "跳动": "pulse",
+    "脉冲": "pulse",
+    "缩放": "pulse",
+    "呼吸": "pulse",
+    "漂浮": "float",
+    "浮动": "float",
+    "颤抖": "shake",
+    "抖动": "shake",
+    "震动": "shake",
+    "旋转": "spin",
+    "转圈": "spin",
+}
 
 
 class PropLayer(BaseModel):
-    """One transparent prop sticker placed on a puppet shot or anchored to a character."""
+    """One unified transparent prop/FX sticker placed on a puppet shot."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -351,6 +373,7 @@ class PropLayer(BaseModel):
     scale: float = Field(default=0.28, ge=0.05, le=1.5)
     rotation: float = Field(default=0.0, ge=-180.0, le=180.0)
     enter: PropEnter = "pop"
+    motion: StickerMotion = "none"
     start_sec: float = Field(default=0.0, ge=0.0)
     end_sec: float | None = Field(default=None, ge=0.0)
     z_order: Literal["front", "back"] = "front"
@@ -376,7 +399,16 @@ class PropLayer(BaseModel):
         return _norm_or(
             value,
             _PROP_SLOT_ALIASES,
-            ("head", "eyes", "hand", "side_left", "side_right", "foreground", "center"),
+            (
+                "head",
+                "eyes",
+                "hand",
+                "side_left",
+                "side_right",
+                "foreground",
+                "center",
+                "fullscreen",
+            ),
             "hand",
         )
 
@@ -388,6 +420,18 @@ class PropLayer(BaseModel):
             _PROP_ENTER_ALIASES,
             ("none", "pop", "drop", "slide_left", "slide_right", "slide_up"),
             "pop",
+        )
+
+    @field_validator("motion", mode="before")
+    @classmethod
+    def _norm_motion_loop(cls, value: Any) -> Any:
+        if value in (None, ""):
+            return "none"
+        return _norm_or(
+            value,
+            _STICKER_MOTION_ALIASES,
+            ("none", "pulse", "float", "shake", "spin"),
+            "none",
         )
 
     @field_validator("z_order", mode="before")
@@ -783,7 +827,11 @@ class Shot(BaseModel):
     transition_in: Transition = "cut"
     overlay: str | None = Field(default=None, max_length=40)
     sfx: list[str] = Field(default_factory=list, max_length=4)
-    props: list[PropLayer] = Field(default_factory=list, max_length=8)
+    props: list[PropLayer] = Field(
+        default_factory=list,
+        max_length=8,
+        validation_alias=AliasChoices("props", "stickers"),
+    )
 
     @field_validator("sfx", mode="before")
     @classmethod

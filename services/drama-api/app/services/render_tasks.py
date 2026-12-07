@@ -194,13 +194,17 @@ def _read_timeline(
         select(assets.c.kind, assets.c.url, assets.c.meta_json)
         .where(
             assets.c.project_id == episode.project_id,
-            assets.c.kind.in_(("project_prop", "project_fx")),
+            assets.c.kind.in_(("project_sticker", "project_prop", "project_fx")),
         )
         .order_by(assets.c.updated_at, assets.c.id)
     ).all()
     for item in custom_rows:
         meta = item.meta_json or {}
-        if item.kind == "project_prop" and meta.get("prop_key"):
+        if item.kind == "project_sticker" and meta.get("sticker_key"):
+            k = str(meta["sticker_key"])
+            prop_urls[k] = item.url
+            fx_urls[k] = item.url
+        elif item.kind == "project_prop" and meta.get("prop_key"):
             prop_urls[str(meta["prop_key"])] = item.url
         elif item.kind == "project_fx" and meta.get("fx_key"):
             fx_urls[str(meta["fx_key"])] = item.url
@@ -311,6 +315,7 @@ def _read_timeline(
                     scale=float(p.get("scale") or 0.28),
                     rotation=float(p.get("rotation") or 0.0),
                     enter=str(p.get("enter") or "pop"),
+                    motion=str(p.get("motion") or "none"),
                     start_sec=float(p.get("start_sec") or 0.0),
                     end_sec=(float(p["end_sec"]) if p.get("end_sec") is not None else None),
                     z_order=str(p.get("z_order") or "front"),

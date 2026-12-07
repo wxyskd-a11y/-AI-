@@ -50,6 +50,7 @@ class PropLayerSpec:
     scale: float = 0.28
     rotation: float = 0.0
     enter: str = "pop"
+    motion: str = "none"
     start_sec: float = 0.0
     end_sec: float | None = None
     z_order: str = "front"
@@ -629,6 +630,21 @@ def _render_props_pass(
         base_img = prop_images.get(idx)
         if base_img is None:
             continue
+        if prop.slot == "fullscreen":
+            img = base_img
+            local_t = max(0.0, t - prop.start_sec)
+            if prop.motion == "pulse":
+                sc = 1.0 + 0.03 * math.sin(2.0 * math.pi * local_t * 2.5)
+                nw, nh = max(4, round(img.width * sc)), max(4, round(img.height * sc))
+                img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+            dx = round((width - img.width) / 2)
+            dy = round((height - img.height) / 2)
+            if prop.motion == "shake":
+                dx += round(math.sin(2.0 * math.pi * local_t * 14.0) * (width * 0.008))
+                dy += round(math.cos(2.0 * math.pi * local_t * 11.0) * (height * 0.008))
+            _composite_clipped(canvas, img, dx, dy)
+            continue
+
         cx, cy = _prop_anchor_xy(prop, width, height, char_boxes)
         local_t = max(0.0, t - prop.start_sec)
         img = base_img
@@ -646,6 +662,18 @@ def _render_props_pass(
                 cx = cx + (1.0 - p) * (width * 0.38)
             elif prop.enter == "slide_up":
                 cy = cy + (1.0 - p) * (height * 0.35)
+        if prop.motion == "pulse":
+            sc = 1.0 + 0.10 * math.sin(2.0 * math.pi * local_t * 2.8)
+            nw, nh = max(4, round(img.width * sc)), max(4, round(img.height * sc))
+            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+        elif prop.motion == "float":
+            cy += math.sin(2.0 * math.pi * local_t * 1.4) * (height * 0.022)
+        elif prop.motion == "shake":
+            cx += math.sin(2.0 * math.pi * local_t * 14.0) * (width * 0.008)
+            cy += math.cos(2.0 * math.pi * local_t * 11.0) * (height * 0.006)
+        elif prop.motion == "spin":
+            ang = (local_t * 360.0) % 360.0
+            img = img.rotate(-ang, expand=True, resample=Image.Resampling.BICUBIC)
         _composite_clipped(canvas, img, round(cx - img.width / 2), round(cy - img.height / 2))
 
 
@@ -750,21 +778,27 @@ def iter_composite_frames(
                 read_asset(url), target_h, flip=layer.flip
             )
 
-    # Pre-load props (project upload -> local library -> built-in starter icon)
+    # Pre-load unified stickers/props (project -> local library -> optional built-in)
+    custom_only = (spec.fx_mode or "all") == "custom_only"
+    unified_project_urls = {**spec.fx_urls, **spec.prop_urls}
     prop_images: dict[int, Image.Image] = {}
     for idx, prop in enumerate(spec.props):
         raw = resolve_prop_bytes(
             prop.key,
-            project_prop_urls=spec.prop_urls,
+            project_prop_urls=unified_project_urls,
             read_asset=read_asset,
             library_dir=spec.library_dir,
+            allow_builtin=not custom_only,
         )
         if raw is None:
             continue
-        target_h = max(24, round(height * prop.scale))
-        pimg = _load_sprite(raw, target_h, flip=False)
-        if abs(prop.rotation) > 0.1:
-            pimg = pimg.rotate(-prop.rotation, expand=True, resample=Image.Resampling.BICUBIC)
+        if prop.slot == "fullscreen":
+            pimg = _load_full_overlay(raw, width, height)
+        else:
+            target_h = max(24, round(height * prop.scale))
+            pimg = _load_sprite(raw, target_h, flip=False)
+            if abs(prop.rotation) > 0.1:
+                pimg = pimg.rotate(-prop.rotation, expand=True, resample=Image.Resampling.BICUBIC)
         prop_images[idx] = pimg
 
     # Pre-load custom FX (for non-built-in overlay or character FX names)
@@ -775,7 +809,7 @@ def iter_composite_frames(
                 continue
             raw_fx = resolve_custom_fx_bytes(
                 fx_name,
-                project_fx_urls=spec.fx_urls,
+                project_fx_urls=unified_project_urls,
                 read_asset=read_asset,
                 library_dir=spec.library_dir,
             )
@@ -785,11 +819,10 @@ def iter_composite_frames(
 
     custom_overlay_img: Image.Image | None = None
     overlay_name = (spec.overlay or "none").strip()
-    custom_only = (spec.fx_mode or "all") == "custom_only"
     if overlay_name and overlay_name != "none":
         raw_ov = resolve_custom_fx_bytes(
             overlay_name,
-            project_fx_urls=spec.fx_urls,
+            project_fx_urls=unified_project_urls,
             read_asset=read_asset,
             library_dir=spec.library_dir,
         )

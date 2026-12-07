@@ -921,13 +921,18 @@ def list_project_props(engine: Engine, project_id: UUID) -> list[PropItem]:
             raise NotFound(f"项目不存在：{project_id}")
         rows = connection.execute(
             select(assets.c.url, assets.c.meta_json)
-            .where(assets.c.project_id == project_id, assets.c.kind == "project_prop")
+            .where(
+                assets.c.project_id == project_id,
+                assets.c.kind.in_(("project_sticker", "project_prop", "project_fx")),
+            )
             .order_by(assets.c.updated_at, assets.c.id)
         ).all()
     latest: dict[str, PropItem] = {}
     for row in rows:
         meta = row.meta_json or {}
-        pkey = str(meta.get("prop_key") or "").strip()
+        pkey = str(
+            meta.get("sticker_key") or meta.get("prop_key") or meta.get("fx_key") or ""
+        ).strip()
         if pkey:
             latest[pkey] = PropItem(
                 project_id=project_id,
@@ -937,6 +942,37 @@ def list_project_props(engine: Engine, project_id: UUID) -> list[PropItem]:
                 height=int(meta.get("height") or 0),
             )
     return [latest[k] for k in sorted(latest)]
+
+
+def upload_project_sticker(
+    engine: Engine,
+    storage: ObjectStorage,
+    project_id: UUID,
+    key: str,
+    *,
+    image_base64: str,
+    declared_content_type: str | None = None,
+    auto_cutout: bool = False,
+    outline_px: int = 0,
+    trim_transparent: bool = False,
+    cutout=None,
+) -> PropItem:
+    clean_key, url, width, height = _upload_named_rgba_asset(
+        engine,
+        storage,
+        project_id,
+        key,
+        kind="project_sticker",
+        key_field="sticker_key",
+        folder="stickers",
+        image_base64=image_base64,
+        declared_content_type=declared_content_type,
+        auto_cutout=auto_cutout,
+        outline_px=outline_px,
+        trim_transparent=trim_transparent,
+        cutout=cutout,
+    )
+    return PropItem(project_id=project_id, key=clean_key, url=url, width=width, height=height)
 
 
 def upload_project_fx(

@@ -53,10 +53,11 @@ def _safe_stem(key: str) -> str | None:
 
 
 def list_local_library(library_dir: str | Path) -> dict[str, list[str]]:
-    """Return sorted stems of user-dropped PNG/WEBP assets in ``props/`` and ``fx/``."""
+    """Return sorted stems of user-dropped PNG/WEBP assets in ``stickers/``, ``props/``, ``fx/``."""
     root = Path(library_dir)
-    out: dict[str, list[str]] = {"props": [], "fx": []}
-    for bucket in ("props", "fx"):
+    out: dict[str, list[str]] = {"stickers": [], "props": [], "fx": []}
+    all_stickers: set[str] = set()
+    for bucket in ("stickers", "props", "fx"):
         folder = root / bucket
         if not folder.is_dir():
             continue
@@ -64,7 +65,9 @@ def list_local_library(library_dir: str | Path) -> dict[str, list[str]]:
         for entry in folder.iterdir():
             if entry.is_file() and entry.suffix.lower() in ALLOWED_LIBRARY_EXTS:
                 names.add(entry.stem)
+                all_stickers.add(entry.stem)
         out[bucket] = sorted(names)
+    out["stickers"] = sorted(all_stickers)
     return out
 
 
@@ -88,6 +91,17 @@ def find_local_asset(library_dir: str | Path, bucket: str, key: str) -> Path | N
             and entry.stem.lower() == lower
         ):
             return entry
+    return None
+
+
+def find_local_sticker(
+    library_dir: str | Path, key: str, *, prefer: tuple[str, ...] = ("stickers", "props", "fx")
+) -> Path | None:
+    """Search unified ``stickers/`` first, then legacy ``props/`` and ``fx/`` folders."""
+    for bucket in prefer:
+        hit = find_local_asset(library_dir, bucket, key)
+        if hit is not None:
+            return hit
     return None
 
 
@@ -250,23 +264,46 @@ def render_builtin_prop_png(key: str) -> bytes | None:
     return buf.getvalue()
 
 
+def resolve_sticker_bytes(
+    key: str,
+    *,
+    project_urls: dict[str, str],
+    read_asset: Callable[[str], bytes],
+    library_dir: str | Path,
+    prefer: tuple[str, ...] = ("stickers", "props", "fx"),
+    allow_builtin: bool = False,
+) -> bytes | None:
+    """Resolve a unified prop/FX sticker: project upload -> local library -> optional built-in."""
+    clean = (key or "").strip()
+    if not clean:
+        return None
+    url = project_urls.get(clean) or project_urls.get(clean.lower())
+    if url:
+        return read_asset(url)
+    local_file = find_local_sticker(library_dir, clean, prefer=prefer)
+    if local_file is not None:
+        return local_file.read_bytes()
+    if allow_builtin:
+        return render_builtin_prop_png(clean)
+    return None
+
+
 def resolve_prop_bytes(
     key: str,
     *,
     project_prop_urls: dict[str, str],
     read_asset: Callable[[str], bytes],
     library_dir: str | Path,
+    allow_builtin: bool = True,
 ) -> bytes | None:
-    clean = (key or "").strip()
-    if not clean:
-        return None
-    url = project_prop_urls.get(clean) or project_prop_urls.get(clean.lower())
-    if url:
-        return read_asset(url)
-    local_file = find_local_asset(library_dir, "props", clean)
-    if local_file is not None:
-        return local_file.read_bytes()
-    return render_builtin_prop_png(clean)
+    return resolve_sticker_bytes(
+        key,
+        project_urls=project_prop_urls,
+        read_asset=read_asset,
+        library_dir=library_dir,
+        prefer=("stickers", "props", "fx"),
+        allow_builtin=allow_builtin,
+    )
 
 
 def resolve_custom_fx_bytes(
@@ -276,16 +313,14 @@ def resolve_custom_fx_bytes(
     read_asset: Callable[[str], bytes],
     library_dir: str | Path,
 ) -> bytes | None:
-    clean = (key or "").strip()
-    if not clean:
-        return None
-    url = project_fx_urls.get(clean) or project_fx_urls.get(clean.lower())
-    if url:
-        return read_asset(url)
-    local_file = find_local_asset(library_dir, "fx", clean)
-    if local_file is not None:
-        return local_file.read_bytes()
-    return None
+    return resolve_sticker_bytes(
+        key,
+        project_urls=project_fx_urls,
+        read_asset=read_asset,
+        library_dir=library_dir,
+        prefer=("stickers", "fx", "props"),
+        allow_builtin=False,
+    )
 
 
 __all__ = [
@@ -293,8 +328,10 @@ __all__ = [
     "BUILTIN_OVERLAYS",
     "BUILTIN_PROPS",
     "find_local_asset",
+    "find_local_sticker",
     "list_local_library",
     "render_builtin_prop_png",
     "resolve_custom_fx_bytes",
     "resolve_prop_bytes",
+    "resolve_sticker_bytes",
 ]

@@ -113,9 +113,9 @@ def split_storyboard(
     render_style = project.get("render_style") or "full_image"
     template = "storyboard_puppet" if render_style == "puppet" else "storyboard"
     local_lib = fx_library.list_local_library(library_dir)
-    available_fx = "、".join(local_lib["fx"]) if local_lib["fx"] else "无（请留空）"
-    all_props = sorted(set(fx_library.BUILTIN_PROPS) | set(local_lib["props"]))
-    available_props = "、".join(all_props)
+    available_stickers = (
+        "、".join(local_lib["stickers"]) if local_lib["stickers"] else "无（请留空）"
+    )
     prompt = prompts.render(
         template,
         DRAMA_TITLE=project["title"],
@@ -123,8 +123,7 @@ def split_storyboard(
         CHARACTERS=prompts.characters_block(cast),
         SCRIPT_JSON=episode["script_json"],
         MAX_HIGH=high_limit(shot_max),
-        AVAILABLE_CUSTOM_FX=available_fx,
-        AVAILABLE_PROPS=available_props,
+        AVAILABLE_STICKERS=available_stickers,
         **prompt_settings(project["aspect_ratio"], duration),
         SHOT_SIZES=", ".join(
             [
